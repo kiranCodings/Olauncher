@@ -208,9 +208,7 @@ open class LiquidGlassView @JvmOverloads constructor(
         val node = backdropNode ?: return false
 
         val k = LiquidGlassTokens.RESOLUTION_SCALE
-        val depth = ((minDp - LiquidGlassTokens.THIN_DP) / (LiquidGlassTokens.LARGE_DP - LiquidGlassTokens.THIN_DP))
-            .coerceIn(0f, 1f)
-        val blurPx = (LiquidGlassTokens.mix(3.5f, 14f, depth) * density * k).coerceAtLeast(1f)
+        val blurPx = (3.5f * density * k).coerceAtLeast(1f)
         val pad = ceil(blurPx).toInt()
         val scaledW = (w * k).toInt().coerceAtLeast(1)
         val scaledH = (h * k).toInt().coerceAtLeast(1)
@@ -299,8 +297,8 @@ open class LiquidGlassView @JvmOverloads constructor(
         val shader = lensShader
         if (enableLens && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU && shader != null) {
             val bulge = 1f + 0.35f * pressProgress
-            val heightDp = LiquidGlassTokens.mix(min(minDp * 0.42f, 22f), 30f, depth)
-            val amountDp = heightDp * LiquidGlassTokens.mix(1.7f, 1.2f, depth) * bulge
+            val heightDp = 22f.coerceAtMost(minDp * 0.42f)
+            val amountDp = heightDp * 1.7f * bulge
             val rScaled = (radiusPx * k).coerceAtMost(min(scaledW, scaledH) / 2f)
 
             shader.setFloatUniform("size", scaledW.toFloat(), scaledH.toFloat())

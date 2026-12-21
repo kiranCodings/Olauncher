@@ -16,13 +16,12 @@ object LiquidGlassTokens {
     const val THIN_DP = 56f
     const val LARGE_DP = 200f
 
-    // Neutral charcoal glass tint matching Liquid Glass ImmersiveGlass.kt (0x1C1C22) with zero milky wash.
-    // Slightly clearer on thin pills so refracted edges and chromatic dispersion pop vividly.
+    // Unified crisp translucent glass tint (matches Search Bar profile across all surfaces)
     const val GLASS_TINT_DARK_THIN_ALPHA = 0.24f
-    const val GLASS_TINT_DARK_LARGE_ALPHA = 0.44f
+    const val GLASS_TINT_DARK_LARGE_ALPHA = 0.28f
 
     const val GLASS_TINT_LIGHT_THIN_ALPHA = 0.30f
-    const val GLASS_TINT_LIGHT_LARGE_ALPHA = 0.50f
+    const val GLASS_TINT_LIGHT_LARGE_ALPHA = 0.36f
 
     // Fallback frost surface when RenderEffect is unavailable (API < 31 / e-ink)
     const val FROST_FILL_DARK = 0xB82C2C36.toInt()
