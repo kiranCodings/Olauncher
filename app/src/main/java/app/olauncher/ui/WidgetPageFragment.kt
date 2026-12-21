@@ -177,7 +177,40 @@ class WidgetPageFragment : BaseFragment() {
 
         val cols = prefs.widgetGridColumns
         val rows = prefs.widgetGridRows
-        val reflowed = WidgetGridMath.reflowWidgetsForGrid(validItems, cols, rows)
+        val hasMeasuredSize = binding.widgetGrid.width > 0 && binding.widgetGrid.height > 0
+        val sizedItems = if (hasMeasuredSize) {
+            val (cellWDp, cellHDp) = binding.widgetGrid.getCellSizeDp()
+            val density = resources.displayMetrics.density.coerceAtLeast(1f)
+            validItems.map { item ->
+                val info = manager.getAppWidgetInfo(item.appWidgetId) ?: return@map item
+                val minWDp = (info.minWidth / density).toInt()
+                val minHDp = (info.minHeight / density).toInt()
+                val (minCols, minRows) = WidgetGridMath.cellSpanForDp(minWDp, minHDp, cellWDp, cellHDp, cols, rows)
+                val targetRows = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S &&
+                    info.targetCellWidth == info.targetCellHeight &&
+                    info.targetCellWidth in 1..2 &&
+                    cols >= 6
+                ) {
+                    maxOf(minRows, kotlin.math.ceil(info.targetCellWidth * (cols / 4f)).toInt())
+                } else {
+                    minRows
+                }
+                if (item.colSpan < minCols || item.rowSpan < targetRows) {
+                    item.copy(
+                        colSpan = maxOf(item.colSpan, minCols).coerceIn(1, cols),
+                        rowSpan = maxOf(item.rowSpan, targetRows).coerceIn(1, rows)
+                    )
+                } else {
+                    item
+                }
+            }
+        } else {
+            if (validItems.isNotEmpty()) {
+                binding.widgetGrid.post { if (_binding != null) loadWidgets() }
+            }
+            validItems
+        }
+        val reflowed = WidgetGridMath.reflowWidgetsForGrid(sizedItems, cols, rows)
         if (reflowed != validItems) {
             reflowed.forEach { prefs.upsertWidgetItem(it) }
         }

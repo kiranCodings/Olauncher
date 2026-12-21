@@ -157,14 +157,27 @@ object WidgetPickerDialog {
         cols: Int,
         rows: Int,
     ): Pair<Int, Int> {
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && info.targetCellWidth > 0 && info.targetCellHeight > 0) {
-            return info.targetCellWidth.coerceIn(1, cols) to
-                info.targetCellHeight.coerceIn(1, rows)
-        }
         val safeDensity = density.coerceAtLeast(1f)
         val minWidthDp = (info.minWidth / safeDensity).toInt()
         val minHeightDp = (info.minHeight / safeDensity).toInt()
-        return WidgetGridMath.cellSpanForDp(minWidthDp, minHeightDp, cellWidthDp, cellHeightDp, cols, rows)
+        val (minCols, minRows) = WidgetGridMath.cellSpanForDp(
+            minWidthDp, minHeightDp, cellWidthDp, cellHeightDp, cols, rows
+        )
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && info.targetCellWidth > 0 && info.targetCellHeight > 0) {
+            // Android's targetCellWidth/Height assume a standard 4x6 launcher grid; scale proportionally
+            // when the user chooses a denser grid (e.g. 6x10) and never shrink below minWidth/minHeight.
+            val scaledCols = kotlin.math.ceil(info.targetCellWidth * (cols / 4f)).toInt()
+            val scaledRows = kotlin.math.ceil(info.targetCellHeight * (rows / 6f)).toInt()
+            // Keep square 2x2-style widgets balanced at 3x3 on dense grids so height is never cramped
+            val balancedRows = if (info.targetCellWidth == info.targetCellHeight && info.targetCellWidth <= 2) {
+                maxOf(scaledCols, minRows)
+            } else {
+                scaledRows
+            }
+            return maxOf(scaledCols, minCols).coerceIn(1, cols) to
+                maxOf(balancedRows, minRows).coerceIn(1, rows)
+        }
+        return minCols to minRows
     }
 
     private class PickerAdapter(

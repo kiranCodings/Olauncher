@@ -67,7 +67,8 @@ class WidgetGridLayout @JvmOverloads constructor(
             }
         }
     var handleEmptyGestures: Boolean = true
-    private val widgetPaddingPx = 4.dpToPx()
+    // AppWidgetHostView supplies Android's standard widget padding; keep grid margin at 0 to avoid double-padding
+    private val widgetPaddingPx = 0
     private val handleRadiusPx = 9.dpToPx().toFloat()
     private val handleHitRadiusPx = 24.dpToPx().toFloat()
     private val cellCornerRadiusPx = 8.dpToPx().toFloat()
