@@ -112,4 +112,48 @@ class WidgetGridMathTest {
         assertEquals(0 to 0, WidgetGridMath.clampPosition(-2, -1, colSpan = 2, rowSpan = 2))
         assertEquals(2 to 4, WidgetGridMath.clampPosition(5, 8, colSpan = 2, rowSpan = 2))
     }
+
+    @Test
+    fun blockedCells_preventOverlapAndSkipToFreeSlot() {
+        val blocked = setOf(0 to 0, 1 to 0, 0 to 1)
+        assertFalse(WidgetGridMath.canPlace(emptyList(), col = 0, row = 0, colSpan = 2, rowSpan = 1, blockedCells = blocked))
+        assertTrue(WidgetGridMath.canPlace(emptyList(), col = 2, row = 0, colSpan = 2, rowSpan = 2, blockedCells = blocked))
+        assertEquals(2 to 0, WidgetGridMath.findFirstAvailableSlot(emptyList(), colSpan = 2, rowSpan = 1, blockedCells = blocked))
+    }
+
+    @Test
+    fun computeBlockedCells_mapsRectsToCells() {
+        // 400x600 grid with 4 cols x 6 rows => 100x100 per cell
+        val rects = listOf(floatArrayOf(10f, 10f, 150f, 80f)) // overlaps (0,0) and (1,0)
+        val blocked = WidgetGridMath.computeBlockedCells(
+            rects = rects,
+            gridWidth = 400f,
+            gridHeight = 600f,
+            paddingLeft = 0f,
+            paddingTop = 0f,
+            paddingRight = 0f,
+            paddingBottom = 0f,
+            cols = 4,
+            rows = 6,
+        )
+        assertEquals(setOf(0 to 0, 1 to 0), blocked)
+    }
+
+    @Test
+    fun reflowWidgetsForGrid_clampsAndResolvesCollisionsWithoutDeleting() {
+        val items = listOf(
+            WidgetItem(appWidgetId = 1, pageIndex = 1, col = 2, row = 0, colSpan = 2, rowSpan = 2),
+            WidgetItem(appWidgetId = 2, pageIndex = 1, col = 0, row = 0, colSpan = 2, rowSpan = 2),
+        )
+        // Shrink from 4x6 to 3x4: widget 2 stays at (0,0) span 2x2; widget 1 must move down without overlap
+        val reflowed = WidgetGridMath.reflowWidgetsForGrid(items, cols = 3, rows = 4)
+        assertEquals(2, reflowed.size)
+        val w1 = reflowed.first { it.appWidgetId == 1 }
+        val w2 = reflowed.first { it.appWidgetId == 2 }
+        assertTrue(w1.col + w1.colSpan <= 3 && w1.row + w1.rowSpan <= 4)
+        assertTrue(w2.col + w2.colSpan <= 3 && w2.row + w2.rowSpan <= 4)
+        assertTrue(
+            WidgetGridMath.canPlace(listOf(w2), w1.col, w1.row, w1.colSpan, w1.rowSpan, cols = 3, rows = 4)
+        )
+    }
 }

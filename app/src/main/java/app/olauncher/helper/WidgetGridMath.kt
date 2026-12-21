@@ -78,6 +78,7 @@ object WidgetGridMath {
         excludeWidgetId: Int = -1,
         cols: Int = Constants.WIDGET_GRID_COLUMNS,
         rows: Int = Constants.WIDGET_GRID_ROWS,
+        blockedCells: Set<Pair<Int, Int>> = emptySet(),
     ): Boolean {
         if (colSpan < 1 || rowSpan < 1) return false
         if (col < 0 || row < 0) return false
@@ -85,6 +86,14 @@ object WidgetGridMath {
 
         val right = col + colSpan
         val bottom = row + rowSpan
+
+        if (blockedCells.isNotEmpty()) {
+            for (r in row until bottom) {
+                for (c in col until right) {
+                    if ((c to r) in blockedCells) return false
+                }
+            }
+        }
 
         for (item in items) {
             if (item.appWidgetId == excludeWidgetId) continue
@@ -102,17 +111,84 @@ object WidgetGridMath {
         rowSpan: Int,
         cols: Int = Constants.WIDGET_GRID_COLUMNS,
         rows: Int = Constants.WIDGET_GRID_ROWS,
+        blockedCells: Set<Pair<Int, Int>> = emptySet(),
     ): Pair<Int, Int>? {
         val clampedColSpan = colSpan.coerceIn(1, cols)
         val clampedRowSpan = rowSpan.coerceIn(1, rows)
         for (row in 0..rows - clampedRowSpan) {
             for (col in 0..cols - clampedColSpan) {
-                if (canPlace(items, col, row, clampedColSpan, clampedRowSpan, cols = cols, rows = rows)) {
+                if (canPlace(items, col, row, clampedColSpan, clampedRowSpan, cols = cols, rows = rows, blockedCells = blockedCells)) {
                     return col to row
                 }
             }
         }
         return null
+    }
+
+    /**
+     * Converts pixel rectangles (in the grid's coordinate space) to the set of occupied (col, row) cells.
+     */
+    fun computeBlockedCells(
+        rects: List<FloatArray>, // each entry: [left, top, right, bottom]
+        gridWidth: Float,
+        gridHeight: Float,
+        paddingLeft: Float,
+        paddingTop: Float,
+        paddingRight: Float,
+        paddingBottom: Float,
+        cols: Int,
+        rows: Int,
+    ): Set<Pair<Int, Int>> {
+        val availW = gridWidth - paddingLeft - paddingRight
+        val availH = gridHeight - paddingTop - paddingBottom
+        if (availW <= 0f || availH <= 0f || cols <= 0 || rows <= 0 || rects.isEmpty()) return emptySet()
+
+        val cellW = availW / cols
+        val cellH = availH / rows
+        val blocked = mutableSetOf<Pair<Int, Int>>()
+
+        for (r in 0 until rows) {
+            val cTop = paddingTop + r * cellH
+            val cBottom = cTop + cellH
+            for (c in 0 until cols) {
+                val cLeft = paddingLeft + c * cellW
+                val cRight = cLeft + cellW
+                for (rect in rects) {
+                    if (rect[0] < cRight && rect[2] > cLeft && rect[1] < cBottom && rect[3] > cTop) {
+                        blocked.add(c to r)
+                        break
+                    }
+                }
+            }
+        }
+        return blocked
+    }
+
+    /**
+     * Clamps widget spans and positions to fit the new grid dimensions, then resolves any
+     * overlaps by moving colliding widgets into the first available slot (never deleting widgets).
+     */
+    fun reflowWidgetsForGrid(
+        items: List<WidgetItem>,
+        cols: Int,
+        rows: Int,
+        blockedCells: Set<Pair<Int, Int>> = emptySet(),
+    ): List<WidgetItem> {
+        val placed = mutableListOf<WidgetItem>()
+        val sorted = items.sortedWith(compareBy({ it.row }, { it.col }, { it.appWidgetId }))
+        for (item in sorted) {
+            val newColSpan = item.colSpan.coerceIn(1, cols)
+            val newRowSpan = item.rowSpan.coerceIn(1, rows)
+            val (clampedCol, clampedRow) = clampPosition(item.col, item.row, newColSpan, newRowSpan, cols, rows)
+            if (canPlace(placed, clampedCol, clampedRow, newColSpan, newRowSpan, cols = cols, rows = rows, blockedCells = blockedCells)) {
+                placed.add(item.copy(col = clampedCol, row = clampedRow, colSpan = newColSpan, rowSpan = newRowSpan))
+            } else {
+                val slot = findFirstAvailableSlot(placed, newColSpan, newRowSpan, cols, rows, blockedCells)
+                    ?: (clampedCol to clampedRow)
+                placed.add(item.copy(col = slot.first, row = slot.second, colSpan = newColSpan, rowSpan = newRowSpan))
+            }
+        }
+        return placed
     }
 
     fun clampPosition(

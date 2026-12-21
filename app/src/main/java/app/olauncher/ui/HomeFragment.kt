@@ -1,6 +1,7 @@
 package app.olauncher.ui
 
 import android.app.admin.DevicePolicyManager
+import android.appwidget.AppWidgetProviderInfo
 import android.content.Context
 import android.content.Intent
 import android.content.pm.LauncherApps
@@ -10,6 +11,7 @@ import android.os.Build
 import android.os.Bundle
 import android.view.Gravity
 import android.view.LayoutInflater
+import android.view.Menu
 import android.view.View
 import android.view.ViewGroup
 import android.view.WindowInsets
@@ -18,18 +20,24 @@ import android.widget.TextView
 import android.widget.Toast
 import androidx.annotation.RequiresApi
 import androidx.appcompat.app.AppCompatDelegate
+import androidx.appcompat.widget.PopupMenu
 import androidx.core.os.bundleOf
+import androidx.core.view.ViewCompat
+import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.isVisible
 import androidx.core.view.setPadding
 import androidx.lifecycle.Observer
 import androidx.lifecycle.ViewModelProvider
 import androidx.navigation.fragment.findNavController
+import app.olauncher.MainActivity
 import app.olauncher.MainViewModel
 import app.olauncher.R
 import app.olauncher.data.AppModel
 import app.olauncher.data.Constants
 import app.olauncher.data.Prefs
+import app.olauncher.data.WidgetItem
 import app.olauncher.databinding.FragmentHomeBinding
+import app.olauncher.helper.WidgetGridMath
 import app.olauncher.helper.appUsagePermissionGranted
 import app.olauncher.helper.dpToPx
 import app.olauncher.helper.expandNotificationDrawer
@@ -44,6 +52,9 @@ import app.olauncher.helper.setPlainWallpaperByTheme
 import app.olauncher.helper.showToast
 import app.olauncher.listener.OnSwipeTouchListener
 import app.olauncher.listener.ViewSwipeTouchListener
+import app.olauncher.ui.widget.LauncherAppWidgetHostView
+import app.olauncher.ui.widget.WidgetGridLayout
+import app.olauncher.ui.widget.WidgetPickerDialog
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -75,6 +86,12 @@ class HomeFragment : BaseFragment(), View.OnClickListener, View.OnLongClickListe
         setHomeAlignment(prefs.homeAlignment)
         initSwipeTouchListener()
         initClickListeners()
+        initHomeWidgetGrid()
+    }
+
+    override fun onPause() {
+        binding.homeWidgetGrid.exitEditMode()
+        super.onPause()
     }
 
     override fun onResume() {
@@ -208,6 +225,19 @@ class HomeFragment : BaseFragment(), View.OnClickListener, View.OnLongClickListe
         viewModel.triggerSwipeRightOnHome.observe(viewLifecycleOwner) {
             if ((viewModel.currentHomePage.value ?: 0) == 0) openSwipeRightApp()
         }
+        viewModel.widgetUpdated.observe(viewLifecycleOwner) { updatedPage ->
+            if (updatedPage == 0) loadHomeWidgets()
+        }
+        viewModel.widgetGridChanged.observe(viewLifecycleOwner) {
+            binding.homeWidgetGrid.setGridSize(prefs.widgetGridColumns, prefs.widgetGridRows)
+            updateHomeBlockedCells()
+            loadHomeWidgets()
+        }
+        viewModel.requestAddHomeWidget.observe(viewLifecycleOwner) {
+            binding.mainLayout.post {
+                if (_binding != null) openHomeWidgetPicker()
+            }
+        }
         // Home button for recents feature disabled
         // viewModel.showRecentApps.observe(viewLifecycleOwner) {
         //     binding.recents.performClick()
@@ -271,6 +301,7 @@ class HomeFragment : BaseFragment(), View.OnClickListener, View.OnLongClickListe
         binding.homeApp6.gravity = horizontalGravity
         binding.homeApp7.gravity = horizontalGravity
         binding.homeApp8.gravity = horizontalGravity
+        binding.mainLayout.post { if (_binding != null) updateHomeBlockedCells() }
     }
 
     private fun populateDateTime() {
@@ -531,8 +562,17 @@ class HomeFragment : BaseFragment(), View.OnClickListener, View.OnLongClickListe
     }
 
     private fun openSwipeLeftApp() {
-        // Horizontal swipe-left on Page 0 now navigates to widget pages via ViewPager2
-        return
+        // When Widget Page is selected (default), ViewPager2 handles swipe-left paging
+        if (!prefs.swipeLeftEnabled || prefs.swipeLeftIsWidgetPage) return
+        launchAppOrShortcut(
+            appName = prefs.appNameSwipeLeft,
+            packageName = prefs.appPackageSwipeLeft,
+            activityClassName = prefs.appActivityClassNameSwipeLeft,
+            shortcutId = prefs.shortcutIdSwipeLeft,
+            isShortcut = prefs.isShortcutSwipeLeft,
+            userString = prefs.appUserSwipeLeft,
+            fallback = { openCameraApp(requireContext()) }
+        )
     }
 
     private fun showAppList(flag: Int, rename: Boolean = false, includeHiddenApps: Boolean = false) {
@@ -725,5 +765,200 @@ class HomeFragment : BaseFragment(), View.OnClickListener, View.OnLongClickListe
     override fun onDestroyView() {
         super.onDestroyView()
         _binding = null
+    }
+
+    private fun initHomeWidgetGrid() {
+        val baseH = 12.dpToPx()
+        val baseTop = 16.dpToPx()
+        val baseBottom = 32.dpToPx()
+        val baseDoneBottom = 40.dpToPx()
+        ViewCompat.setOnApplyWindowInsetsListener(binding.mainLayout) { _, insets ->
+            val bars = insets.getInsets(
+                WindowInsetsCompat.Type.systemBars() or WindowInsetsCompat.Type.displayCutout()
+            )
+            binding.homeWidgetGrid.setPadding(
+                baseH + bars.left,
+                baseTop + bars.top,
+                baseH + bars.right,
+                baseBottom + bars.bottom
+            )
+            (binding.btnHomeEditDone.layoutParams as? FrameLayout.LayoutParams)?.let { lp ->
+                lp.bottomMargin = baseDoneBottom + bars.bottom
+                binding.btnHomeEditDone.layoutParams = lp
+            }
+            binding.mainLayout.post { if (_binding != null) updateHomeBlockedCells() }
+            insets
+        }
+
+        binding.homeWidgetGrid.apply {
+            handleEmptyGestures = false
+            setGridSize(prefs.widgetGridColumns, prefs.widgetGridRows)
+            onWidgetLongPress = { item, widgetView -> showHomeWidgetMenu(item, widgetView) }
+            onWidgetChanged = { updated -> prefs.upsertWidgetItem(updated) }
+            onEditModeChanged = { mode ->
+                val editing = mode != WidgetGridLayout.EditMode.NONE
+                viewModel.widgetPagerScrollEnabled.value = !editing
+                binding.btnHomeEditDone.isVisible = mode == WidgetGridLayout.EditMode.RESIZE
+                if (editing) updateHomeBlockedCells()
+            }
+        }
+        binding.btnHomeEditDone.setOnClickListener { binding.homeWidgetGrid.exitEditMode() }
+        binding.homeWidgetGrid.post {
+            if (_binding != null) {
+                updateHomeBlockedCells()
+                loadHomeWidgets()
+            }
+        }
+    }
+
+    private fun updateHomeBlockedCells() {
+        val grid = _binding?.homeWidgetGrid ?: return
+        if (grid.width <= 0 || grid.height <= 0) return
+        val gridLoc = IntArray(2)
+        grid.getLocationInWindow(gridLoc)
+        val viewsToBlock = listOf(
+            binding.dateTimeLayout,
+            binding.tvScreenTime,
+            binding.firstRunTips,
+            binding.setDefaultLauncher,
+            binding.homeApp1,
+            binding.homeApp2,
+            binding.homeApp3,
+            binding.homeApp4,
+            binding.homeApp5,
+            binding.homeApp6,
+            binding.homeApp7,
+            binding.homeApp8,
+        )
+        val rects = buildList {
+            for (v in viewsToBlock) {
+                if (!v.isVisible || v.width <= 0 || v.height <= 0) continue
+                val loc = IntArray(2)
+                v.getLocationInWindow(loc)
+                val l = (loc[0] - gridLoc[0]).toFloat()
+                val t = (loc[1] - gridLoc[1]).toFloat()
+                add(floatArrayOf(l, t, l + v.width, t + v.height))
+            }
+        }
+        grid.blockedCells = WidgetGridMath.computeBlockedCells(
+            rects = rects,
+            gridWidth = grid.width.toFloat(),
+            gridHeight = grid.height.toFloat(),
+            paddingLeft = grid.paddingLeft.toFloat(),
+            paddingTop = grid.paddingTop.toFloat(),
+            paddingRight = grid.paddingRight.toFloat(),
+            paddingBottom = grid.paddingBottom.toFloat(),
+            cols = prefs.widgetGridColumns,
+            rows = prefs.widgetGridRows,
+        )
+    }
+
+    private fun loadHomeWidgets() {
+        val mainActivity = activity as? MainActivity ?: return
+        val host = mainActivity.appWidgetHost
+        val manager = mainActivity.appWidgetManager
+        val stored = prefs.getWidgetsForPage(0)
+        val validItems = mutableListOf<WidgetItem>()
+        for (item in stored) {
+            if (manager.getAppWidgetInfo(item.appWidgetId) == null) {
+                prefs.removeWidgetItem(item.appWidgetId)
+                try {
+                    host.deleteAppWidgetId(item.appWidgetId)
+                } catch (_: Exception) {
+                }
+            } else {
+                validItems.add(item)
+            }
+        }
+        binding.homeWidgetGrid.setGridSize(prefs.widgetGridColumns, prefs.widgetGridRows)
+        binding.homeWidgetGrid.setWidgets(
+            newItems = validItems,
+            createHostView = { item, info ->
+                val view = host.createView(requireContext(), item.appWidgetId, info) as LauncherAppWidgetHostView
+                view.setAppWidget(item.appWidgetId, info)
+                view
+            },
+            infoLookup = { id -> manager.getAppWidgetInfo(id) }
+        )
+    }
+
+    private fun openHomeWidgetPicker() {
+        val mainActivity = activity as? MainActivity ?: return
+        updateHomeBlockedCells()
+        val (cellWDp, cellHDp) = binding.homeWidgetGrid.getCellSizeDp()
+        val cols = prefs.widgetGridColumns
+        val rows = prefs.widgetGridRows
+        WidgetPickerDialog.show(
+            context = requireContext(),
+            appWidgetManager = mainActivity.appWidgetManager,
+            cellWidthDp = cellWDp,
+            cellHeightDp = cellHDp,
+            cols = cols,
+            rows = rows,
+            onWidgetSelected = { providerInfo, colSpan, rowSpan ->
+                val slot = WidgetGridMath.findFirstAvailableSlot(
+                    items = binding.homeWidgetGrid.getCurrentItems(),
+                    colSpan = colSpan,
+                    rowSpan = rowSpan,
+                    cols = cols,
+                    rows = rows,
+                    blockedCells = binding.homeWidgetGrid.blockedCells
+                )
+                if (slot == null) {
+                    requireContext().showToast(R.string.no_space_on_page)
+                    return@show
+                }
+                viewModel.startAddWidget(
+                    activity = mainActivity,
+                    providerInfo = providerInfo,
+                    pageIndex = 0,
+                    col = slot.first,
+                    row = slot.second,
+                    colSpan = colSpan,
+                    rowSpan = rowSpan
+                )
+            }
+        )
+    }
+
+    private fun showHomeWidgetMenu(item: WidgetItem, widgetView: View) {
+        val mainActivity = activity as? MainActivity ?: return
+        val info = mainActivity.appWidgetManager.getAppWidgetInfo(item.appWidgetId)
+        val canResize = info != null && info.resizeMode != AppWidgetProviderInfo.RESIZE_NONE
+
+        val rawX = if (widgetView.x + widgetView.width / 2f < binding.mainLayout.width / 2f) {
+            widgetView.x + 12.dpToPx()
+        } else {
+            widgetView.x + widgetView.width - 12.dpToPx()
+        }
+        val rawY = widgetView.y + widgetView.height / 2f
+        val safeMargin = 16.dpToPx().toFloat()
+        val x = rawX.coerceIn(safeMargin, (binding.mainLayout.width - safeMargin).coerceAtLeast(safeMargin))
+        val y = rawY.coerceIn(safeMargin, (binding.mainLayout.height - safeMargin).coerceAtLeast(safeMargin))
+        binding.homePopupAnchor.x = x
+        binding.homePopupAnchor.y = y
+        val gravity = if (x < binding.mainLayout.width / 2f) Gravity.START else Gravity.END
+
+        PopupMenu(requireContext(), binding.homePopupAnchor, gravity).apply {
+            menu.add(Menu.NONE, 1, 1, R.string.move_widget)
+            if (canResize) menu.add(Menu.NONE, 2, 2, R.string.resize_widget)
+            menu.add(Menu.NONE, 3, 3, R.string.remove)
+            setOnMenuItemClickListener { menuItem ->
+                when (menuItem.itemId) {
+                    1 -> binding.homeWidgetGrid.enterMoveMode(item.appWidgetId)
+                    2 -> binding.homeWidgetGrid.enterResizeMode(item.appWidgetId)
+                    3 -> {
+                        prefs.removeWidgetItem(item.appWidgetId)
+                        binding.homeWidgetGrid.removeWidgetView(item.appWidgetId)
+                        try {
+                            mainActivity.appWidgetHost.deleteAppWidgetId(item.appWidgetId)
+                        } catch (_: Exception) {
+                        }
+                    }
+                }
+                true
+            }
+            show()
+        }
     }
 }

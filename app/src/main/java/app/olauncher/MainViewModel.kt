@@ -88,6 +88,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     val widgetPagerScrollEnabled = MutableLiveData(true)
     val widgetPagesChanged = SingleLiveEvent<Int?>()
     val widgetUpdated = SingleLiveEvent<Int?>()
+    val widgetGridChanged = SingleLiveEvent<Unit?>()
+    val requestAddHomeWidget = SingleLiveEvent<Unit?>()
     var pendingWidgetAdd: PendingWidgetAdd? = null
 
     fun finalizePendingWidget(): Boolean {
@@ -409,6 +411,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             is AppModel.PrivateSpaceHeader -> return
             is AppModel.App -> {
                 if (isLeft) {
+                    prefs.swipeLeftIsWidgetPage = false
                     prefs.appNameSwipeLeft = appModel.appLabel
                     prefs.appPackageSwipeLeft = appModel.appPackage
                     prefs.appUserSwipeLeft = appModel.user.toString()
@@ -427,6 +430,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
             is AppModel.PinnedShortcut -> {
                 if (isLeft) {
+                    prefs.swipeLeftIsWidgetPage = false
                     prefs.appNameSwipeLeft = appModel.appLabel
                     prefs.appPackageSwipeLeft = appModel.appPackage
                     prefs.appUserSwipeLeft = appModel.user.toString()

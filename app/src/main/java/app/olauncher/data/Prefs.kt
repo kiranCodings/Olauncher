@@ -29,6 +29,7 @@ class Prefs(context: Context) {
     private val DATE_TIME_VISIBILITY = "DATE_TIME_VISIBILITY"
     private val SWIPE_LEFT_ENABLED = "SWIPE_LEFT_ENABLED"
     private val SWIPE_RIGHT_ENABLED = "SWIPE_RIGHT_ENABLED"
+    private val SWIPE_LEFT_IS_WIDGET_PAGE = "SWIPE_LEFT_IS_WIDGET_PAGE"
     private val HIDDEN_APPS = "HIDDEN_APPS"
     private val HIDDEN_APPS_UPDATED = "HIDDEN_APPS_UPDATED"
     private val SHOW_HINT_COUNTER = "SHOW_HINT_COUNTER"
@@ -122,6 +123,8 @@ class Prefs(context: Context) {
 
     private val WIDGET_PAGE_COUNT = "WIDGET_PAGE_COUNT"
     private val WIDGET_ITEMS_JSON = "WIDGET_ITEMS_JSON"
+    private val WIDGET_GRID_COLUMNS = "WIDGET_GRID_COLUMNS"
+    private val WIDGET_GRID_ROWS = "WIDGET_GRID_ROWS"
 
     private val prefs: SharedPreferences = context.getSharedPreferences(PREFS_FILENAME, 0)
 
@@ -196,6 +199,10 @@ class Prefs(context: Context) {
     var swipeRightEnabled: Boolean
         get() = prefs.getBoolean(SWIPE_RIGHT_ENABLED, true)
         set(value) = prefs.edit { putBoolean(SWIPE_RIGHT_ENABLED, value).apply() }
+
+    var swipeLeftIsWidgetPage: Boolean
+        get() = prefs.getBoolean(SWIPE_LEFT_IS_WIDGET_PAGE, true)
+        set(value) = prefs.edit { putBoolean(SWIPE_LEFT_IS_WIDGET_PAGE, value).apply() }
 
     var appTheme: Int
         get() = prefs.getInt(APP_THEME, AppCompatDelegate.MODE_NIGHT_YES)
@@ -654,11 +661,27 @@ class Prefs(context: Context) {
         get() = prefs.getInt(WIDGET_PAGE_COUNT, Constants.MIN_HOME_PAGES).coerceAtLeast(Constants.MIN_HOME_PAGES)
         set(value) = prefs.edit { putInt(WIDGET_PAGE_COUNT, value.coerceAtLeast(Constants.MIN_HOME_PAGES)) }
 
+    var widgetGridColumns: Int
+        get() = prefs.getInt(WIDGET_GRID_COLUMNS, Constants.WIDGET_GRID_COLUMNS)
+            .coerceIn(Constants.MIN_WIDGET_GRID_COLUMNS, Constants.MAX_WIDGET_GRID_COLUMNS)
+        set(value) = prefs.edit {
+            putInt(WIDGET_GRID_COLUMNS, value.coerceIn(Constants.MIN_WIDGET_GRID_COLUMNS, Constants.MAX_WIDGET_GRID_COLUMNS))
+        }
+
+    var widgetGridRows: Int
+        get() = prefs.getInt(WIDGET_GRID_ROWS, Constants.WIDGET_GRID_ROWS)
+            .coerceIn(Constants.MIN_WIDGET_GRID_ROWS, Constants.MAX_WIDGET_GRID_ROWS)
+        set(value) = prefs.edit {
+            putInt(WIDGET_GRID_ROWS, value.coerceIn(Constants.MIN_WIDGET_GRID_ROWS, Constants.MAX_WIDGET_GRID_ROWS))
+        }
+
     private var widgetItemsJson: String
         get() = prefs.getString(WIDGET_ITEMS_JSON, "[]") ?: "[]"
         set(value) = prefs.edit { putString(WIDGET_ITEMS_JSON, value) }
 
     fun getWidgetItems(): List<WidgetItem> {
+        val maxCols = widgetGridColumns
+        val maxRows = widgetGridRows
         return try {
             val array = JSONArray(widgetItemsJson)
             buildList(array.length()) {
@@ -666,15 +689,15 @@ class Prefs(context: Context) {
                     val obj = array.optJSONObject(i) ?: continue
                     val id = obj.optInt("id", -1)
                     val page = obj.optInt("page", -1)
-                    if (id < 0 || page < 1) continue
+                    if (id < 0 || page < 0) continue
                     add(
                         WidgetItem(
                             appWidgetId = id,
                             pageIndex = page,
-                            col = obj.optInt("col", 0),
-                            row = obj.optInt("row", 0),
-                            colSpan = obj.optInt("colSpan", 1).coerceIn(1, Constants.WIDGET_GRID_COLUMNS),
-                            rowSpan = obj.optInt("rowSpan", 1).coerceIn(1, Constants.WIDGET_GRID_ROWS),
+                            col = obj.optInt("col", 0).coerceAtLeast(0),
+                            row = obj.optInt("row", 0).coerceAtLeast(0),
+                            colSpan = obj.optInt("colSpan", 1).coerceIn(1, maxCols),
+                            rowSpan = obj.optInt("rowSpan", 1).coerceIn(1, maxRows),
                         )
                     )
                 }

@@ -74,6 +74,10 @@ class WidgetPageFragment : BaseFragment() {
                 loadWidgets()
             }
         }
+        viewModel.widgetGridChanged.observe(viewLifecycleOwner) {
+            binding.widgetGrid.setGridSize(prefs.widgetGridColumns, prefs.widgetGridRows)
+            loadWidgets()
+        }
 
         loadWidgets()
     }
@@ -145,6 +149,7 @@ class WidgetPageFragment : BaseFragment() {
             }
         }
 
+        binding.widgetGrid.setGridSize(prefs.widgetGridColumns, prefs.widgetGridRows)
         binding.widgetGrid.setWidgets(
             newItems = validItems,
             createHostView = { item, info ->
@@ -232,16 +237,22 @@ class WidgetPageFragment : BaseFragment() {
     private fun openWidgetPicker() {
         val mainActivity = activity as? MainActivity ?: return
         val (cellWDp, cellHDp) = binding.widgetGrid.getCellSizeDp()
+        val cols = prefs.widgetGridColumns
+        val rows = prefs.widgetGridRows
         WidgetPickerDialog.show(
             context = requireContext(),
             appWidgetManager = mainActivity.appWidgetManager,
             cellWidthDp = cellWDp,
             cellHeightDp = cellHDp,
+            cols = cols,
+            rows = rows,
             onWidgetSelected = { providerInfo, colSpan, rowSpan ->
                 val slot = WidgetGridMath.findFirstAvailableSlot(
                     items = binding.widgetGrid.getCurrentItems(),
                     colSpan = colSpan,
-                    rowSpan = rowSpan
+                    rowSpan = rowSpan,
+                    cols = cols,
+                    rows = rows
                 )
                 if (slot == null) {
                     requireContext().showToast(R.string.no_space_on_page)

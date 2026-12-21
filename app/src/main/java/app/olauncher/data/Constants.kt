@@ -86,6 +86,10 @@ object Constants {
     const val APP_WIDGET_HOST_ID = 1024
     const val WIDGET_GRID_COLUMNS = 4
     const val WIDGET_GRID_ROWS = 6
+    const val MIN_WIDGET_GRID_COLUMNS = 3
+    const val MAX_WIDGET_GRID_COLUMNS = 6
+    const val MIN_WIDGET_GRID_ROWS = 4
+    const val MAX_WIDGET_GRID_ROWS = 10
     const val MIN_HOME_PAGES = 2
 
     const val HINT_RATE_US = 15

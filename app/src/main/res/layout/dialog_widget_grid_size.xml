@@ -1,0 +1,93 @@
+<?xml version="1.0" encoding="utf-8"?>
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:layout_width="match_parent"
+    android:layout_height="wrap_content"
+    android:orientation="vertical"
+    android:paddingTop="12dp"
+    android:paddingEnd="8dp">
+
+    <LinearLayout
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:gravity="center_vertical"
+        android:orientation="horizontal"
+        android:paddingVertical="8dp">
+
+        <TextView
+            style="@style/TextSmall"
+            android:layout_width="0dp"
+            android:layout_height="wrap_content"
+            android:layout_weight="1"
+            android:text="@string/grid_columns"
+            android:textColor="?attr/primaryColor" />
+
+        <TextView
+            android:id="@+id/btnColsMinus"
+            style="@style/TextMedium"
+            android:layout_width="40dp"
+            android:layout_height="40dp"
+            android:background="@drawable/rounded_rect_shade_color"
+            android:gravity="center"
+            android:text="−" />
+
+        <TextView
+            android:id="@+id/tvColsValue"
+            style="@style/TextSmallBold"
+            android:layout_width="44dp"
+            android:layout_height="wrap_content"
+            android:gravity="center"
+            android:text="4" />
+
+        <TextView
+            android:id="@+id/btnColsPlus"
+            style="@style/TextMedium"
+            android:layout_width="40dp"
+            android:layout_height="40dp"
+            android:background="@drawable/rounded_rect_shade_color"
+            android:gravity="center"
+            android:text="+" />
+    </LinearLayout>
+
+    <LinearLayout
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="8dp"
+        android:gravity="center_vertical"
+        android:orientation="horizontal"
+        android:paddingVertical="8dp">
+
+        <TextView
+            style="@style/TextSmall"
+            android:layout_width="0dp"
+            android:layout_height="wrap_content"
+            android:layout_weight="1"
+            android:text="@string/grid_rows"
+            android:textColor="?attr/primaryColor" />
+
+        <TextView
+            android:id="@+id/btnRowsMinus"
+            style="@style/TextMedium"
+            android:layout_width="40dp"
+            android:layout_height="40dp"
+            android:background="@drawable/rounded_rect_shade_color"
+            android:gravity="center"
+            android:text="−" />
+
+        <TextView
+            android:id="@+id/tvRowsValue"
+            style="@style/TextSmallBold"
+            android:layout_width="44dp"
+            android:layout_height="wrap_content"
+            android:gravity="center"
+            android:text="6" />
+
+        <TextView
+            android:id="@+id/btnRowsPlus"
+            style="@style/TextMedium"
+            android:layout_width="40dp"
+            android:layout_height="40dp"
+            android:background="@drawable/rounded_rect_shade_color"
+            android:gravity="center"
+            android:text="+" />
+    </LinearLayout>
+</LinearLayout>

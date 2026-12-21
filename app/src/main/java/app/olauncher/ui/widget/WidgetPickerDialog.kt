@@ -44,6 +44,8 @@ object WidgetPickerDialog {
         appWidgetManager: AppWidgetManager,
         cellWidthDp: Float,
         cellHeightDp: Float,
+        cols: Int = Constants.WIDGET_GRID_COLUMNS,
+        rows: Int = Constants.WIDGET_GRID_ROWS,
         onWidgetSelected: (AppWidgetProviderInfo, colSpan: Int, rowSpan: Int) -> Unit,
     ) {
         val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
@@ -117,7 +119,9 @@ object WidgetPickerDialog {
                             info,
                             context.resources.displayMetrics.density,
                             cellWidthDp,
-                            cellHeightDp
+                            cellHeightDp,
+                            cols,
+                            rows
                         )
                         val preview = info.loadPreviewImage(context, density) ?: info.loadIcon(context, density)
                         Row.Entry(
@@ -144,15 +148,17 @@ object WidgetPickerDialog {
         density: Float,
         cellWidthDp: Float,
         cellHeightDp: Float,
+        cols: Int,
+        rows: Int,
     ): Pair<Int, Int> {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && info.targetCellWidth > 0 && info.targetCellHeight > 0) {
-            return info.targetCellWidth.coerceIn(1, Constants.WIDGET_GRID_COLUMNS) to
-                info.targetCellHeight.coerceIn(1, Constants.WIDGET_GRID_ROWS)
+            return info.targetCellWidth.coerceIn(1, cols) to
+                info.targetCellHeight.coerceIn(1, rows)
         }
         val safeDensity = density.coerceAtLeast(1f)
         val minWidthDp = (info.minWidth / safeDensity).toInt()
         val minHeightDp = (info.minHeight / safeDensity).toInt()
-        return WidgetGridMath.cellSpanForDp(minWidthDp, minHeightDp, cellWidthDp, cellHeightDp)
+        return WidgetGridMath.cellSpanForDp(minWidthDp, minHeightDp, cellWidthDp, cellHeightDp, cols, rows)
     }
 
     private class PickerAdapter(

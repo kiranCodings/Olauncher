@@ -27,7 +27,9 @@ import app.olauncher.data.Constants
 import app.olauncher.data.Prefs
 import app.olauncher.databinding.DialogNotWorkingBinding
 import app.olauncher.databinding.DialogTextSizeBinding
+import app.olauncher.databinding.DialogWidgetGridSizeBinding
 import app.olauncher.databinding.FragmentSettingsBinding
+import app.olauncher.helper.WidgetGridMath
 import app.olauncher.helper.appUsagePermissionGranted
 import app.olauncher.helper.createDialog
 import app.olauncher.helper.getColorFromAttr
@@ -93,6 +95,7 @@ class SettingsFragment : BaseFragment(), View.OnClickListener, View.OnLongClickL
         populateDateTime()
         populateSwipeApps()
         populateActionHints()
+        populateWidgetGridSize()
         initClickListeners()
         initObservers()
 
@@ -121,8 +124,14 @@ class SettingsFragment : BaseFragment(), View.OnClickListener, View.OnLongClickL
             R.id.textSizeValue -> showTextSizeDialog()
             R.id.boldFont -> toggleBoldFont()
 
-            R.id.swipeLeftApp -> showAppListIfEnabled(Constants.FLAG_SET_SWIPE_LEFT_APP)
+            R.id.swipeLeftApp -> showSwipeLeftOptions()
             R.id.swipeRightApp -> showAppListIfEnabled(Constants.FLAG_SET_SWIPE_RIGHT_APP)
+            R.id.addWidgetToHome -> {
+                findNavController().popBackStack(R.id.mainFragment, false)
+                viewModel.goToHomePage.call()
+                viewModel.requestAddHomeWidget.call()
+            }
+            R.id.widgetGridSize -> showWidgetGridSizeDialog()
 
             R.id.aboutOlauncher -> {
                 prefs.aboutClicked = true
@@ -188,6 +197,8 @@ class SettingsFragment : BaseFragment(), View.OnClickListener, View.OnLongClickL
         binding.dateTime.setOnClickListener(this)
         binding.swipeLeftApp.setOnClickListener(this)
         binding.swipeRightApp.setOnClickListener(this)
+        binding.addWidgetToHome.setOnClickListener(this)
+        binding.widgetGridSize.setOnClickListener(this)
         binding.appThemeText.setOnClickListener(this)
         binding.textSizeValue.setOnClickListener(this)
         binding.boldFont.setOnClickListener(this)
@@ -327,6 +338,7 @@ class SettingsFragment : BaseFragment(), View.OnClickListener, View.OnLongClickL
             binding.swipeLeftApp.setTextColor(requireContext().getColorFromAttr(R.attr.primaryColorTrans50))
             requireContext().showToast(getString(R.string.swipe_left_app_disabled))
         }
+        viewModel.updateSwipeApps.postValue(Unit)
     }
 
     private fun toggleSwipeRight() {
@@ -657,13 +669,109 @@ class SettingsFragment : BaseFragment(), View.OnClickListener, View.OnLongClickL
         }
     }
 
+    private fun populateWidgetGridSize() {
+        binding.widgetGridSize.text = getString(
+            R.string.widget_size_format,
+            prefs.widgetGridColumns,
+            prefs.widgetGridRows
+        )
+    }
+
+    private fun showWidgetGridSizeDialog() {
+        var selectedCols = prefs.widgetGridColumns
+        var selectedRows = prefs.widgetGridRows
+        val dialog = requireContext().createDialog(
+            title = R.string.widget_grid_size,
+            action = R.string.apply,
+            onAction = {
+                prefs.widgetGridColumns = selectedCols
+                prefs.widgetGridRows = selectedRows
+                val grouped = prefs.getWidgetItems().groupBy { it.pageIndex }
+                val reflowed = grouped.values.flatMap { pageItems ->
+                    WidgetGridMath.reflowWidgetsForGrid(pageItems, selectedCols, selectedRows)
+                }
+                prefs.saveWidgetItems(reflowed)
+                populateWidgetGridSize()
+                viewModel.widgetGridChanged.call()
+            },
+            content = { container ->
+                val b = DialogWidgetGridSizeBinding.inflate(LayoutInflater.from(container.context), container, false)
+                fun refresh() {
+                    b.tvColsValue.text = selectedCols.toString()
+                    b.tvRowsValue.text = selectedRows.toString()
+                    b.btnColsMinus.alpha = if (selectedCols > Constants.MIN_WIDGET_GRID_COLUMNS) 1f else 0.35f
+                    b.btnColsPlus.alpha = if (selectedCols < Constants.MAX_WIDGET_GRID_COLUMNS) 1f else 0.35f
+                    b.btnRowsMinus.alpha = if (selectedRows > Constants.MIN_WIDGET_GRID_ROWS) 1f else 0.35f
+                    b.btnRowsPlus.alpha = if (selectedRows < Constants.MAX_WIDGET_GRID_ROWS) 1f else 0.35f
+                }
+                refresh()
+                b.btnColsMinus.setOnClickListener {
+                    if (selectedCols > Constants.MIN_WIDGET_GRID_COLUMNS) {
+                        selectedCols--
+                        refresh()
+                    }
+                }
+                b.btnColsPlus.setOnClickListener {
+                    if (selectedCols < Constants.MAX_WIDGET_GRID_COLUMNS) {
+                        selectedCols++
+                        refresh()
+                    }
+                }
+                b.btnRowsMinus.setOnClickListener {
+                    if (selectedRows > Constants.MIN_WIDGET_GRID_ROWS) {
+                        selectedRows--
+                        refresh()
+                    }
+                }
+                b.btnRowsPlus.setOnClickListener {
+                    if (selectedRows < Constants.MAX_WIDGET_GRID_ROWS) {
+                        selectedRows++
+                        refresh()
+                    }
+                }
+                b.root
+            }
+        )
+        dialog.showRespectingStatusBar()
+    }
+
     private fun populateSwipeApps() {
-        binding.swipeLeftApp.text = prefs.appNameSwipeLeft
+        binding.swipeLeftApp.text = if (prefs.swipeLeftIsWidgetPage) {
+            getString(R.string.widget_page)
+        } else {
+            prefs.appNameSwipeLeft
+        }
         binding.swipeRightApp.text = prefs.appNameSwipeRight
-        if (!prefs.swipeLeftEnabled)
-            binding.swipeLeftApp.setTextColor(requireContext().getColorFromAttr(R.attr.primaryColorTrans50))
+        binding.swipeLeftApp.setTextColor(
+            requireContext().getColorFromAttr(
+                if (prefs.swipeLeftEnabled) R.attr.primaryColor else R.attr.primaryColorTrans50
+            )
+        )
         if (!prefs.swipeRightEnabled)
             binding.swipeRightApp.setTextColor(requireContext().getColorFromAttr(R.attr.primaryColorTrans50))
+    }
+
+    private fun showSwipeLeftOptions() {
+        if (!prefs.swipeLeftEnabled) {
+            requireContext().showToast(getString(R.string.long_press_to_enable))
+            return
+        }
+        binding.swipeLeftApp.showPopupMenu(
+            configure = { menu ->
+                menu.add(0, 1, 1, R.string.widget_page)
+                menu.add(0, 2, 2, R.string.choose_app)
+            }
+        ) { item ->
+            when (item.itemId) {
+                1 -> {
+                    prefs.swipeLeftIsWidgetPage = true
+                    populateSwipeApps()
+                    viewModel.updateSwipeApps.postValue(Unit)
+                }
+
+                2 -> showAppListIfEnabled(Constants.FLAG_SET_SWIPE_LEFT_APP)
+            }
+        }
     }
 
 //    private fun populateDigitalWellbeing() {

@@ -207,4 +207,32 @@
         android:maxLines="1"
         android:text="@string/set_as_default_launcher_u"
         android:visibility="gone" />
+
+    <!-- Optional widgets placed directly in free space on Page 0 -->
+    <app.olauncher.ui.widget.WidgetGridLayout
+        android:id="@+id/homeWidgetGrid"
+        android:layout_width="match_parent"
+        android:layout_height="match_parent"
+        android:paddingHorizontal="12dp"
+        android:paddingTop="16dp"
+        android:paddingBottom="32dp" />
+
+    <View
+        android:id="@+id/homePopupAnchor"
+        android:layout_width="1dp"
+        android:layout_height="1dp"
+        android:visibility="invisible" />
+
+    <TextView
+        android:id="@+id/btnHomeEditDone"
+        style="@style/TextSmallBold"
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content"
+        android:layout_gravity="bottom|center_horizontal"
+        android:layout_marginBottom="40dp"
+        android:background="@drawable/rounded_primary_gradient"
+        android:paddingHorizontal="24dp"
+        android:paddingVertical="10dp"
+        android:text="@string/done"
+        android:visibility="gone" />
 </FrameLayout>

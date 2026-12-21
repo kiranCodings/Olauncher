@@ -79,6 +79,7 @@ class HomePagerFragment : BaseFragment() {
         binding.homeViewPager.apply {
             adapter = pagerAdapter
             offscreenPageLimit = 1
+            isUserInputEnabled = isWidgetPagingAllowed()
             registerOnPageChangeCallback(pageChangeCallback)
             attachEdgeSwipeRightDetector(this)
         }
@@ -104,9 +105,28 @@ class HomePagerFragment : BaseFragment() {
         }
     }
 
+    private fun isWidgetPagingAllowed(): Boolean =
+        prefs.swipeLeftEnabled &&
+            prefs.swipeLeftIsWidgetPage &&
+            (viewModel.widgetPagerScrollEnabled.value != false)
+
+    private fun syncPagerInputState() {
+        val widgetPageEnabled = prefs.swipeLeftEnabled && prefs.swipeLeftIsWidgetPage
+        binding.homeViewPager.isUserInputEnabled =
+            widgetPageEnabled && (viewModel.widgetPagerScrollEnabled.value != false)
+        // Only snap back to Page 0 when Widget Page mode itself is disabled, never during Move/Resize edit mode
+        if (!widgetPageEnabled && binding.homeViewPager.currentItem != 0) {
+            binding.homeViewPager.setCurrentItem(0, false)
+        }
+    }
+
     private fun initObservers() {
-        viewModel.widgetPagerScrollEnabled.observe(viewLifecycleOwner) { enabled ->
-            binding.homeViewPager.isUserInputEnabled = enabled
+        viewModel.widgetPagerScrollEnabled.observe(viewLifecycleOwner) {
+            syncPagerInputState()
+        }
+
+        viewModel.updateSwipeApps.observe(viewLifecycleOwner) {
+            syncPagerInputState()
         }
 
         viewModel.goToHomePage.observe(viewLifecycleOwner) {
@@ -221,7 +241,7 @@ class HomePagerFragment : BaseFragment() {
             private var trackingEdgeSwipe = false
 
             override fun onInterceptTouchEvent(rv: RecyclerView, e: MotionEvent): Boolean {
-                if (viewPager.currentItem != 0 || !viewPager.isUserInputEnabled) {
+                if (viewPager.currentItem != 0 || viewModel.widgetPagerScrollEnabled.value == false) {
                     reset()
                     return false
                 }

@@ -54,8 +54,18 @@ class WidgetGridLayout @JvmOverloads constructor(
     var onWidgetChanged: ((WidgetItem) -> Unit)? = null
     var onEditModeChanged: ((EditMode) -> Unit)? = null
 
-    private val cols = Constants.WIDGET_GRID_COLUMNS
-    private val rows = Constants.WIDGET_GRID_ROWS
+    var cols: Int = Constants.WIDGET_GRID_COLUMNS
+        private set
+    var rows: Int = Constants.WIDGET_GRID_ROWS
+        private set
+    var blockedCells: Set<Pair<Int, Int>> = emptySet()
+        set(value) {
+            if (field != value) {
+                field = value
+                invalidate()
+            }
+        }
+    var handleEmptyGestures: Boolean = true
     private val widgetPaddingPx = 4.dpToPx()
     private val handleRadiusPx = 9.dpToPx().toFloat()
     private val handleHitRadiusPx = 24.dpToPx().toFloat()
@@ -145,6 +155,17 @@ class WidgetGridLayout @JvmOverloads constructor(
         borderPaint.color = context.getColorFromAttr(R.attr.primaryColor)
         previewFillPaint.color = context.getColorFromAttr(R.attr.primaryShadeColor)
         handleFillPaint.color = context.getColorFromAttr(R.attr.primaryColor)
+    }
+
+    fun setGridSize(newCols: Int, newRows: Int) {
+        val c = newCols.coerceIn(Constants.MIN_WIDGET_GRID_COLUMNS, Constants.MAX_WIDGET_GRID_COLUMNS)
+        val r = newRows.coerceIn(Constants.MIN_WIDGET_GRID_ROWS, Constants.MAX_WIDGET_GRID_ROWS)
+        if (cols == c && rows == r) return
+        cols = c
+        rows = r
+        recomputeCellSize()
+        relayoutAllChildren()
+        invalidate()
     }
 
     fun getCellSizeDp(): Pair<Float, Float> {
@@ -322,7 +343,7 @@ class WidgetGridLayout @JvmOverloads constructor(
             return true
         }
         if (ev.actionMasked == MotionEvent.ACTION_DOWN) {
-            emptyGestureActive = findWidgetAt(ev.x, ev.y) == null
+            emptyGestureActive = handleEmptyGestures && findWidgetAt(ev.x, ev.y) == null
         }
         return false
     }
@@ -333,6 +354,7 @@ class WidgetGridLayout @JvmOverloads constructor(
             EditMode.MOVE -> handleMoveTouch(event)
             EditMode.RESIZE -> handleResizeTouch(event)
             EditMode.NONE -> {
+                if (!handleEmptyGestures) return false
                 if (event.actionMasked == MotionEvent.ACTION_DOWN) {
                     emptyGestureActive = findWidgetAt(event.x, event.y) == null
                 }
@@ -391,7 +413,8 @@ class WidgetGridLayout @JvmOverloads constructor(
                 previewItem = candidate
                 previewValid = WidgetGridMath.canPlace(
                     items, candidate.col, candidate.row, candidate.colSpan, candidate.rowSpan,
-                    excludeWidgetId = item.appWidgetId, cols = cols, rows = rows
+                    excludeWidgetId = item.appWidgetId, cols = cols, rows = rows,
+                    blockedCells = blockedCells
                 )
                 invalidate()
                 return true
@@ -482,7 +505,8 @@ class WidgetGridLayout @JvmOverloads constructor(
                 previewItem = candidate
                 previewValid = WidgetGridMath.canPlace(
                     items, candidate.col, candidate.row, candidate.colSpan, candidate.rowSpan,
-                    excludeWidgetId = item.appWidgetId, cols = cols, rows = rows
+                    excludeWidgetId = item.appWidgetId, cols = cols, rows = rows,
+                    blockedCells = blockedCells
                 )
                 invalidate()
                 return true
@@ -555,10 +579,11 @@ class WidgetGridLayout @JvmOverloads constructor(
         super.onDraw(canvas)
         if (editMode == EditMode.NONE || cellWidthPx <= 0f || cellHeightPx <= 0f) return
 
-        // Draw subtle grid cell outlines behind widgets during edit mode
+        // Draw subtle grid cell outlines behind widgets during edit mode (skip blocked cells)
         val pad = widgetPaddingPx.toFloat()
         for (r in 0 until rows) {
             for (c in 0 until cols) {
+                if ((c to r) in blockedCells) continue
                 tempRect.set(
                     paddingLeft + c * cellWidthPx + pad,
                     paddingTop + r * cellHeightPx + pad,
