@@ -1,0 +1,599 @@
+package app.olauncher.ui.widget
+
+import android.annotation.SuppressLint
+import android.appwidget.AppWidgetManager
+import android.appwidget.AppWidgetProviderInfo
+import android.content.Context
+import android.graphics.Canvas
+import android.graphics.Paint
+import android.graphics.RectF
+import android.os.Build
+import android.os.Bundle
+import android.util.AttributeSet
+import android.util.SizeF
+import android.view.GestureDetector
+import android.view.MotionEvent
+import android.view.View
+import android.view.ViewGroup
+import android.widget.FrameLayout
+import app.olauncher.R
+import app.olauncher.data.Constants
+import app.olauncher.data.WidgetItem
+import app.olauncher.helper.WidgetGridMath
+import app.olauncher.helper.dpToPx
+import app.olauncher.helper.getColorFromAttr
+import kotlin.math.abs
+import kotlin.math.hypot
+import kotlin.math.roundToInt
+
+class WidgetGridLayout @JvmOverloads constructor(
+    context: Context,
+    attrs: AttributeSet? = null,
+    defStyleAttr: Int = 0,
+) : FrameLayout(context, attrs, defStyleAttr) {
+
+    enum class EditMode {
+        NONE,
+        MOVE,
+        RESIZE,
+    }
+
+    private enum class ResizeEdge {
+        NONE,
+        LEFT,
+        RIGHT,
+        TOP,
+        BOTTOM,
+    }
+
+    var onEmptyLongPress: ((x: Float, y: Float) -> Unit)? = null
+    var onEmptySwipeUp: (() -> Unit)? = null
+    var onEmptySwipeDown: (() -> Unit)? = null
+    var onEmptyDoubleTap: (() -> Unit)? = null
+    var onWidgetLongPress: ((WidgetItem, View) -> Unit)? = null
+    var onWidgetChanged: ((WidgetItem) -> Unit)? = null
+    var onEditModeChanged: ((EditMode) -> Unit)? = null
+
+    private val cols = Constants.WIDGET_GRID_COLUMNS
+    private val rows = Constants.WIDGET_GRID_ROWS
+    private val widgetPaddingPx = 4.dpToPx()
+    private val handleRadiusPx = 9.dpToPx().toFloat()
+    private val handleHitRadiusPx = 24.dpToPx().toFloat()
+    private val cellCornerRadiusPx = 8.dpToPx().toFloat()
+    private val density = resources.displayMetrics.density
+
+    private val items = mutableListOf<WidgetItem>()
+    private val hostViews = mutableMapOf<Int, LauncherAppWidgetHostView>()
+    private val providerInfos = mutableMapOf<Int, AppWidgetProviderInfo>()
+
+    private var cellWidthPx = 0f
+    private var cellHeightPx = 0f
+
+    var editMode: EditMode = EditMode.NONE
+        private set
+    private var activeWidgetId: Int = -1
+    private var activeEdge: ResizeEdge = ResizeEdge.NONE
+
+    private var dragStartX = 0f
+    private var dragStartY = 0f
+    private var dragOffsetX = 0f
+    private var dragOffsetY = 0f
+    private var previewItem: WidgetItem? = null
+    private var previewValid = true
+    private var emptyGestureActive = false
+
+    private val gridPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        style = Paint.Style.STROKE
+        strokeWidth = 1.dpToPx().toFloat()
+    }
+    private val borderPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        style = Paint.Style.STROKE
+        strokeWidth = 2.dpToPx().toFloat()
+    }
+    private val previewFillPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        style = Paint.Style.FILL
+    }
+    private val handleFillPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        style = Paint.Style.FILL
+    }
+    private val tempRect = RectF()
+
+    private var lastEmptyTouchX = 0f
+    private var lastEmptyTouchY = 0f
+
+    private val emptyGestureDetector = GestureDetector(context, object : GestureDetector.SimpleOnGestureListener() {
+        private val swipeThreshold = 100
+        private val swipeVelocityThreshold = 100
+
+        override fun onDown(e: MotionEvent): Boolean = true
+
+        override fun onDoubleTap(e: MotionEvent): Boolean {
+            onEmptyDoubleTap?.invoke()
+            return true
+        }
+
+        override fun onLongPress(e: MotionEvent) {
+            onEmptyLongPress?.invoke(lastEmptyTouchX, lastEmptyTouchY)
+        }
+
+        override fun onFling(
+            e1: MotionEvent?,
+            e2: MotionEvent,
+            velocityX: Float,
+            velocityY: Float,
+        ): Boolean {
+            val diffY = e2.y - (e1?.y ?: 0f)
+            val diffX = e2.x - (e1?.x ?: 0f)
+            if (abs(diffY) > abs(diffX) && abs(diffY) > swipeThreshold && abs(velocityY) > swipeVelocityThreshold) {
+                if (diffY < 0) onEmptySwipeUp?.invoke() else onEmptySwipeDown?.invoke()
+                return true
+            }
+            return false
+        }
+    })
+
+    init {
+        layoutDirection = LAYOUT_DIRECTION_LTR
+        setWillNotDraw(false)
+        clipChildren = false
+        clipToPadding = false
+        refreshThemeColors()
+    }
+
+    private fun refreshThemeColors() {
+        gridPaint.color = context.getColorFromAttr(R.attr.primaryShadeDarkColor)
+        borderPaint.color = context.getColorFromAttr(R.attr.primaryColor)
+        previewFillPaint.color = context.getColorFromAttr(R.attr.primaryShadeColor)
+        handleFillPaint.color = context.getColorFromAttr(R.attr.primaryColor)
+    }
+
+    fun getCellSizeDp(): Pair<Float, Float> {
+        val availW = (width - paddingLeft - paddingRight).coerceAtLeast(1)
+        val availH = (height - paddingTop - paddingBottom).coerceAtLeast(1)
+        return (availW / cols.toFloat() / density) to (availH / rows.toFloat() / density)
+    }
+
+    fun getCurrentItems(): List<WidgetItem> = items.toList()
+
+    fun setWidgets(
+        newItems: List<WidgetItem>,
+        createHostView: (WidgetItem, AppWidgetProviderInfo) -> LauncherAppWidgetHostView,
+        infoLookup: (Int) -> AppWidgetProviderInfo?,
+    ) {
+        exitEditMode()
+        removeAllViews()
+        items.clear()
+        hostViews.clear()
+        providerInfos.clear()
+
+        for (item in newItems) {
+            val info = infoLookup(item.appWidgetId) ?: continue
+            val hostView = createHostView(item, info)
+            hostView.onWidgetLongPress = { view ->
+                val current = items.find { it.appWidgetId == view.appWidgetId }
+                if (current != null && editMode == EditMode.NONE) {
+                    onWidgetLongPress?.invoke(current, view)
+                }
+            }
+            items.add(item)
+            hostViews[item.appWidgetId] = hostView
+            providerInfos[item.appWidgetId] = info
+            addView(hostView, buildLayoutParams(item))
+        }
+        requestLayout()
+        invalidate()
+    }
+
+    fun enterMoveMode(appWidgetId: Int) {
+        if (!hostViews.containsKey(appWidgetId)) return
+        refreshThemeColors()
+        editMode = EditMode.MOVE
+        activeWidgetId = appWidgetId
+        activeEdge = ResizeEdge.NONE
+        previewItem = items.find { it.appWidgetId == appWidgetId }
+        previewValid = true
+        hostViews.values.forEach { it.isEditMode = true }
+        onEditModeChanged?.invoke(editMode)
+        invalidate()
+    }
+
+    fun enterResizeMode(appWidgetId: Int) {
+        if (!hostViews.containsKey(appWidgetId)) return
+        refreshThemeColors()
+        editMode = EditMode.RESIZE
+        activeWidgetId = appWidgetId
+        activeEdge = ResizeEdge.NONE
+        previewItem = items.find { it.appWidgetId == appWidgetId }
+        previewValid = true
+        hostViews.values.forEach { it.isEditMode = true }
+        onEditModeChanged?.invoke(editMode)
+        invalidate()
+    }
+
+    fun exitEditMode() {
+        if (editMode == EditMode.NONE) return
+        editMode = EditMode.NONE
+        activeWidgetId = -1
+        activeEdge = ResizeEdge.NONE
+        dragOffsetX = 0f
+        dragOffsetY = 0f
+        previewItem = null
+        previewValid = true
+        hostViews.values.forEach {
+            it.isEditMode = false
+            it.translationX = 0f
+            it.translationY = 0f
+        }
+        onEditModeChanged?.invoke(editMode)
+        invalidate()
+    }
+
+    fun removeWidgetView(appWidgetId: Int) {
+        if (activeWidgetId == appWidgetId) exitEditMode()
+        hostViews.remove(appWidgetId)?.let { removeView(it) }
+        providerInfos.remove(appWidgetId)
+        items.removeAll { it.appWidgetId == appWidgetId }
+        invalidate()
+    }
+
+    override fun setPadding(left: Int, top: Int, right: Int, bottom: Int) {
+        val changed = left != paddingLeft || top != paddingTop || right != paddingRight || bottom != paddingBottom
+        super.setPadding(left, top, right, bottom)
+        if (changed && width > 0 && height > 0) {
+            recomputeCellSize()
+            relayoutAllChildren()
+            invalidate()
+        }
+    }
+
+    override fun onSizeChanged(w: Int, h: Int, oldw: Int, oldh: Int) {
+        super.onSizeChanged(w, h, oldw, oldh)
+        recomputeCellSize()
+        relayoutAllChildren()
+    }
+
+    override fun onLayout(changed: Boolean, left: Int, top: Int, right: Int, bottom: Int) {
+        recomputeCellSize()
+        super.onLayout(changed, left, top, right, bottom)
+        if (changed) {
+            relayoutAllChildren()
+        }
+    }
+
+    private fun recomputeCellSize() {
+        val availW = (width - paddingLeft - paddingRight).coerceAtLeast(0)
+        val availH = (height - paddingTop - paddingBottom).coerceAtLeast(0)
+        cellWidthPx = availW / cols.toFloat()
+        cellHeightPx = availH / rows.toFloat()
+    }
+
+    private fun relayoutAllChildren() {
+        if (cellWidthPx <= 0f || cellHeightPx <= 0f) return
+        for (item in items) {
+            val view = hostViews[item.appWidgetId] ?: continue
+            val params = buildLayoutParams(item)
+            view.layoutParams = params
+            updateWidgetSizeOptions(view, item)
+        }
+    }
+
+    private fun buildLayoutParams(item: WidgetItem): LayoutParams {
+        val cw = cellWidthPx
+        val ch = cellHeightPx
+        if (cw <= 0f || ch <= 0f) {
+            return LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT)
+        }
+        val left = (item.col * cw).roundToInt() + widgetPaddingPx
+        val top = (item.row * ch).roundToInt() + widgetPaddingPx
+        val w = (item.colSpan * cw).roundToInt() - widgetPaddingPx * 2
+        val h = (item.rowSpan * ch).roundToInt() - widgetPaddingPx * 2
+        return LayoutParams(w.coerceAtLeast(1), h.coerceAtLeast(1)).apply {
+            leftMargin = left
+            topMargin = top
+        }
+    }
+
+    private fun updateWidgetSizeOptions(view: LauncherAppWidgetHostView, item: WidgetItem) {
+        val cellWDp = cellWidthPx / density
+        val cellHDp = cellHeightPx / density
+        val padDp = widgetPaddingPx / density
+        val size = WidgetGridMath.computeSizeRangeDp(item.colSpan, item.rowSpan, cellWDp, cellHDp, padDp)
+        val options = Bundle().apply {
+            putInt(AppWidgetManager.OPTION_APPWIDGET_MIN_WIDTH, size.minWidthDp)
+            putInt(AppWidgetManager.OPTION_APPWIDGET_MAX_WIDTH, size.maxWidthDp)
+            putInt(AppWidgetManager.OPTION_APPWIDGET_MIN_HEIGHT, size.minHeightDp)
+            putInt(AppWidgetManager.OPTION_APPWIDGET_MAX_HEIGHT, size.maxHeightDp)
+        }
+        try {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                val sizes = listOf(SizeF(size.minWidthDp.toFloat(), size.minHeightDp.toFloat()))
+                view.updateAppWidgetSize(options, sizes)
+            } else {
+                @Suppress("DEPRECATION")
+                view.updateAppWidgetSize(options, size.minWidthDp, size.minHeightDp, size.maxWidthDp, size.maxHeightDp)
+            }
+        } catch (_: Exception) {
+        }
+    }
+
+    override fun onInterceptTouchEvent(ev: MotionEvent): Boolean {
+        if (editMode != EditMode.NONE) {
+            parent?.requestDisallowInterceptTouchEvent(true)
+            return true
+        }
+        if (ev.actionMasked == MotionEvent.ACTION_DOWN) {
+            emptyGestureActive = findWidgetAt(ev.x, ev.y) == null
+        }
+        return false
+    }
+
+    @SuppressLint("ClickableViewAccessibility")
+    override fun onTouchEvent(event: MotionEvent): Boolean {
+        return when (editMode) {
+            EditMode.MOVE -> handleMoveTouch(event)
+            EditMode.RESIZE -> handleResizeTouch(event)
+            EditMode.NONE -> {
+                if (event.actionMasked == MotionEvent.ACTION_DOWN) {
+                    emptyGestureActive = findWidgetAt(event.x, event.y) == null
+                }
+                if (emptyGestureActive) {
+                    if (event.actionMasked == MotionEvent.ACTION_DOWN) {
+                        lastEmptyTouchX = event.x
+                        lastEmptyTouchY = event.y
+                    }
+                    val handled = emptyGestureDetector.onTouchEvent(event)
+                    if (event.actionMasked == MotionEvent.ACTION_UP || event.actionMasked == MotionEvent.ACTION_CANCEL) {
+                        emptyGestureActive = false
+                    }
+                    handled
+                } else {
+                    false
+                }
+            }
+        }
+    }
+
+    private fun handleMoveTouch(event: MotionEvent): Boolean {
+        val item = items.find { it.appWidgetId == activeWidgetId } ?: run {
+            exitEditMode()
+            return false
+        }
+        val view = hostViews[activeWidgetId] ?: return false
+
+        when (event.actionMasked) {
+            MotionEvent.ACTION_DOWN -> {
+                val rect = rectForItem(item)
+                if (!rect.contains(event.x, event.y)) {
+                    exitEditMode()
+                    return true
+                }
+                dragStartX = event.x
+                dragStartY = event.y
+                dragOffsetX = 0f
+                dragOffsetY = 0f
+                previewItem = item
+                previewValid = true
+                return true
+            }
+
+            MotionEvent.ACTION_MOVE -> {
+                dragOffsetX = event.x - dragStartX
+                dragOffsetY = event.y - dragStartY
+                view.translationX = dragOffsetX
+                view.translationY = dragOffsetY
+
+                val targetCol = (item.col + dragOffsetX / cellWidthPx).roundToInt()
+                val targetRow = (item.row + dragOffsetY / cellHeightPx).roundToInt()
+                val (clampedCol, clampedRow) = WidgetGridMath.clampPosition(
+                    targetCol, targetRow, item.colSpan, item.rowSpan, cols, rows
+                )
+                val candidate = item.copy(col = clampedCol, row = clampedRow)
+                previewItem = candidate
+                previewValid = WidgetGridMath.canPlace(
+                    items, candidate.col, candidate.row, candidate.colSpan, candidate.rowSpan,
+                    excludeWidgetId = item.appWidgetId, cols = cols, rows = rows
+                )
+                invalidate()
+                return true
+            }
+
+            MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
+                val candidate = previewItem
+                view.translationX = 0f
+                view.translationY = 0f
+                if (event.actionMasked == MotionEvent.ACTION_UP && candidate != null && previewValid) {
+                    commitWidgetItem(candidate)
+                }
+                exitEditMode()
+                return true
+            }
+        }
+        return true
+    }
+
+    private fun handleResizeTouch(event: MotionEvent): Boolean {
+        val item = items.find { it.appWidgetId == activeWidgetId } ?: run {
+            exitEditMode()
+            return false
+        }
+        val info = providerInfos[activeWidgetId] ?: return false
+        val rect = rectForItem(item)
+
+        when (event.actionMasked) {
+            MotionEvent.ACTION_DOWN -> {
+                activeEdge = detectResizeEdge(event.x, event.y, rect, info.resizeMode)
+                if (activeEdge == ResizeEdge.NONE) {
+                    if (!rect.contains(event.x, event.y)) {
+                        exitEditMode()
+                    }
+                    return true
+                }
+                dragStartX = event.x
+                dragStartY = event.y
+                previewItem = item
+                previewValid = true
+                return true
+            }
+
+            MotionEvent.ACTION_MOVE -> {
+                if (activeEdge == ResizeEdge.NONE) return true
+                val (cellWDp, cellHDp) = getCellSizeDp()
+                val (minCols, minRows) = WidgetGridMath.minResizeSpanForDp(
+                    (info.minResizeWidth / density).roundToInt(),
+                    (info.minResizeHeight / density).roundToInt(),
+                    cellWDp, cellHDp,
+                    info.resizeMode, item.colSpan, item.rowSpan, cols, rows
+                )
+
+                val dxCells = ((event.x - dragStartX) / cellWidthPx).roundToInt()
+                val dyCells = ((event.y - dragStartY) / cellHeightPx).roundToInt()
+
+                val right = item.col + item.colSpan
+                val bottom = item.row + item.rowSpan
+
+                var newCol = item.col
+                var newRow = item.row
+                var newColSpan = item.colSpan
+                var newRowSpan = item.rowSpan
+
+                when (activeEdge) {
+                    ResizeEdge.LEFT -> {
+                        newCol = (item.col + dxCells).coerceIn(0, right - minCols)
+                        newColSpan = right - newCol
+                    }
+
+                    ResizeEdge.RIGHT -> {
+                        newColSpan = (item.colSpan + dxCells).coerceIn(minCols, cols - item.col)
+                    }
+
+                    ResizeEdge.TOP -> {
+                        newRow = (item.row + dyCells).coerceIn(0, bottom - minRows)
+                        newRowSpan = bottom - newRow
+                    }
+
+                    ResizeEdge.BOTTOM -> {
+                        newRowSpan = (item.rowSpan + dyCells).coerceIn(minRows, rows - item.row)
+                    }
+
+                    ResizeEdge.NONE -> {}
+                }
+
+                val candidate = item.copy(col = newCol, row = newRow, colSpan = newColSpan, rowSpan = newRowSpan)
+                previewItem = candidate
+                previewValid = WidgetGridMath.canPlace(
+                    items, candidate.col, candidate.row, candidate.colSpan, candidate.rowSpan,
+                    excludeWidgetId = item.appWidgetId, cols = cols, rows = rows
+                )
+                invalidate()
+                return true
+            }
+
+            MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
+                val candidate = previewItem
+                if (event.actionMasked == MotionEvent.ACTION_UP &&
+                    activeEdge != ResizeEdge.NONE &&
+                    candidate != null &&
+                    previewValid &&
+                    candidate != item
+                ) {
+                    commitWidgetItem(candidate)
+                    previewItem = candidate
+                }
+                activeEdge = ResizeEdge.NONE
+                invalidate()
+                return true
+            }
+        }
+        return true
+    }
+
+    private fun commitWidgetItem(updated: WidgetItem) {
+        val index = items.indexOfFirst { it.appWidgetId == updated.appWidgetId }
+        if (index >= 0) {
+            items[index] = updated
+        }
+        val view = hostViews[updated.appWidgetId]
+        if (view != null) {
+            view.layoutParams = buildLayoutParams(updated)
+            updateWidgetSizeOptions(view, updated)
+        }
+        onWidgetChanged?.invoke(updated)
+    }
+
+    private fun detectResizeEdge(x: Float, y: Float, rect: RectF, resizeMode: Int): ResizeEdge {
+        val canH = (resizeMode and AppWidgetProviderInfo.RESIZE_HORIZONTAL) != 0
+        val canV = (resizeMode and AppWidgetProviderInfo.RESIZE_VERTICAL) != 0
+        val candidates = mutableListOf<Pair<ResizeEdge, Float>>()
+        if (canH) {
+            candidates.add(ResizeEdge.LEFT to hypot(x - rect.left, y - rect.centerY()))
+            candidates.add(ResizeEdge.RIGHT to hypot(x - rect.right, y - rect.centerY()))
+        }
+        if (canV) {
+            candidates.add(ResizeEdge.TOP to hypot(x - rect.centerX(), y - rect.top))
+            candidates.add(ResizeEdge.BOTTOM to hypot(x - rect.centerX(), y - rect.bottom))
+        }
+        val best = candidates.minByOrNull { it.second } ?: return ResizeEdge.NONE
+        return if (best.second <= handleHitRadiusPx) best.first else ResizeEdge.NONE
+    }
+
+    private fun findWidgetAt(x: Float, y: Float): WidgetItem? {
+        for (item in items) {
+            if (rectForItem(item).contains(x, y)) return item
+        }
+        return null
+    }
+
+    private fun rectForItem(item: WidgetItem): RectF {
+        val left = paddingLeft + item.col * cellWidthPx + widgetPaddingPx
+        val top = paddingTop + item.row * cellHeightPx + widgetPaddingPx
+        val right = paddingLeft + (item.col + item.colSpan) * cellWidthPx - widgetPaddingPx
+        val bottom = paddingTop + (item.row + item.rowSpan) * cellHeightPx - widgetPaddingPx
+        return RectF(left, top, right, bottom)
+    }
+
+    override fun onDraw(canvas: Canvas) {
+        super.onDraw(canvas)
+        if (editMode == EditMode.NONE || cellWidthPx <= 0f || cellHeightPx <= 0f) return
+
+        // Draw subtle grid cell outlines behind widgets during edit mode
+        val pad = widgetPaddingPx.toFloat()
+        for (r in 0 until rows) {
+            for (c in 0 until cols) {
+                tempRect.set(
+                    paddingLeft + c * cellWidthPx + pad,
+                    paddingTop + r * cellHeightPx + pad,
+                    paddingLeft + (c + 1) * cellWidthPx - pad,
+                    paddingTop + (r + 1) * cellHeightPx - pad
+                )
+                canvas.drawRoundRect(tempRect, cellCornerRadiusPx, cellCornerRadiusPx, gridPaint)
+            }
+        }
+    }
+
+    override fun dispatchDraw(canvas: Canvas) {
+        super.dispatchDraw(canvas)
+        if (editMode == EditMode.NONE || cellWidthPx <= 0f || cellHeightPx <= 0f) return
+
+        val target = previewItem ?: items.find { it.appWidgetId == activeWidgetId } ?: return
+        val rect = rectForItem(target)
+        borderPaint.alpha = if (previewValid) 255 else 90
+        canvas.drawRoundRect(rect, cellCornerRadiusPx, cellCornerRadiusPx, previewFillPaint)
+        canvas.drawRoundRect(rect, cellCornerRadiusPx, cellCornerRadiusPx, borderPaint)
+        borderPaint.alpha = 255
+
+        if (editMode == EditMode.RESIZE) {
+            val info = providerInfos[activeWidgetId]
+            val resizeMode = info?.resizeMode ?: AppWidgetProviderInfo.RESIZE_NONE
+            val canH = (resizeMode and AppWidgetProviderInfo.RESIZE_HORIZONTAL) != 0
+            val canV = (resizeMode and AppWidgetProviderInfo.RESIZE_VERTICAL) != 0
+            if (canH) {
+                canvas.drawCircle(rect.left, rect.centerY(), handleRadiusPx, handleFillPaint)
+                canvas.drawCircle(rect.right, rect.centerY(), handleRadiusPx, handleFillPaint)
+            }
+            if (canV) {
+                canvas.drawCircle(rect.centerX(), rect.top, handleRadiusPx, handleFillPaint)
+                canvas.drawCircle(rect.centerX(), rect.bottom, handleRadiusPx, handleFillPaint)
+            }
+        }
+    }
+}
