@@ -41,6 +41,7 @@ import app.olauncher.data.AppModel
 import app.olauncher.data.Constants
 import app.olauncher.data.Prefs
 import app.olauncher.data.shortcutIdentity
+import app.olauncher.ui.glass.GlassToast
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import org.json.JSONObject
@@ -57,11 +58,11 @@ import kotlin.math.sqrt
 
 fun Context.showToast(message: String?, duration: Int = Toast.LENGTH_SHORT) {
     if (message.isNullOrBlank()) return
-    Toast.makeText(this, message, duration).show()
+    GlassToast.show(this, message, duration)
 }
 
 fun Context.showToast(stringResource: Int, duration: Int = Toast.LENGTH_SHORT) {
-    Toast.makeText(this, getString(stringResource), duration).show()
+    GlassToast.show(this, getString(stringResource), duration)
 }
 
 suspend fun getAppsList(

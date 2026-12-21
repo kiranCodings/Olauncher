@@ -11,6 +11,9 @@ import android.view.ViewGroup
 import android.view.inputmethod.EditorInfo
 import android.widget.Filter
 import android.widget.Filterable
+import android.graphics.Color
+import android.graphics.Typeface
+import android.util.TypedValue
 import androidx.core.view.isVisible
 import androidx.recyclerview.widget.DiffUtil
 import androidx.recyclerview.widget.ListAdapter
@@ -21,9 +24,14 @@ import app.olauncher.data.Constants
 import app.olauncher.databinding.AdapterAppDrawerBinding
 import app.olauncher.databinding.AdapterPrivateSpaceHeaderBinding
 import app.olauncher.helper.appLabelMatches
+import app.olauncher.helper.dpToPx
 import app.olauncher.helper.hideKeyboard
+import app.olauncher.helper.isDarkThemeOn
 import app.olauncher.helper.isSystemApp
 import app.olauncher.helper.showKeyboard
+import app.olauncher.ui.glass.GlassMenuItem
+import app.olauncher.ui.glass.GlassPopupMenu
+import app.olauncher.ui.glass.LiquidGlassTokens
 
 class AppDrawerAdapter(
     private var flag: Int,
@@ -35,7 +43,16 @@ class AppDrawerAdapter(
     private val appRenameListener: (AppModel, String) -> Unit,
     private val privateSpaceToggleListener: () -> Unit = {},
     private val privateSpaceSettingsListener: () -> Unit = {},
+    private val onFilteredListChanged: (List<AppModel>) -> Unit = {},
 ) : ListAdapter<AppModel, RecyclerView.ViewHolder>(DIFF_CALLBACK), Filterable {
+
+    var glassMode: Boolean = false
+        set(value) {
+            if (field != value) {
+                field = value
+                notifyDataSetChanged()
+            }
+        }
 
     companion object {
         const val VIEW_TYPE_APP = 0
@@ -112,6 +129,7 @@ class AppDrawerAdapter(
                 is ViewHolder -> holder.bind(
                     flag,
                     appLabelGravity,
+                    glassMode,
                     myUserHandle,
                     appModel,
                     appClickListener,
@@ -149,6 +167,7 @@ class AppDrawerAdapter(
                 results?.values?.let {
                     val items = it as MutableList<AppModel>
                     appFilteredList = items
+                    onFilteredListChanged(items)
                     submitList(appFilteredList) {
                         autoLaunch(constraint?.toString())
                     }
@@ -193,6 +212,7 @@ class AppDrawerAdapter(
         )
         this.appsList = appsList
         this.appFilteredList = appsList
+        onFilteredListChanged(appsList)
         submitList(appsList)
     }
 
@@ -222,6 +242,7 @@ class AppDrawerAdapter(
         fun bind(
             flag: Int,
             appLabelGravity: Int,
+            glassMode: Boolean,
             myUserHandle: UserHandle,
             appModel: AppModel,
             clickListener: (AppModel) -> Unit,
@@ -239,51 +260,106 @@ class AppDrawerAdapter(
                 append(appModel.appLabel)
                 if (appModel.isNew) append(" ✦")
             }
-            appTitle.gravity = appLabelGravity
             otherProfileIndicator.isVisible = appModel.user != myUserHandle
 
-            appTitle.setOnClickListener { clickListener(appModel) }
-
-            appTitle.setOnLongClickListener {
-                if (appModel.appPackage.isNotEmpty()) {
-                    appDelete.alpha = when (
-                        appModel is AppModel.PinnedShortcut || !root.context.isSystemApp(appModel.appPackage, appModel.user)
-                    ) {
-                        true -> 1.0f
-                        false -> 0.5f
-                    }
-                    appDelete.text = if (appModel is AppModel.PinnedShortcut)
-                        root.context.getString(R.string.remove)
-                    else
-                        root.context.getString(R.string.delete)
-                    appHide.text = if (flag == Constants.FLAG_HIDDEN_APPS)
-                        root.context.getString(R.string.adapter_show)
-                    else
-                        root.context.getString(R.string.adapter_hide)
-                    appTitle.visibility = View.INVISIBLE
-                    appHide.alpha = when (appModel is AppModel.PinnedShortcut) {
-                        true -> 0.5f
-                        false -> 1.0f
-                    }
-                    appHideLayout.visibility = View.VISIBLE
-                    // Only allow renaming non hidden apps
-                    appRename.isVisible = flag != Constants.FLAG_HIDDEN_APPS
-                }
-                true
+            if (glassMode) {
+                val ctx = root.context
+                val isDark = ctx.isDarkThemeOn()
+                appTitle.gravity = android.view.Gravity.START or android.view.Gravity.CENTER_VERTICAL
+                appTitle.setTextSize(TypedValue.COMPLEX_UNIT_SP, 18.5f)
+                appTitle.typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
+                appTitle.setTextColor(if (isDark) Color.WHITE else LiquidGlassTokens.TEXT_LIGHT)
+                appTitle.minHeight = 54.dpToPx()
+                appTitle.setPadding(22.dpToPx(), 13.dpToPx(), 42.dpToPx(), 13.dpToPx())
+                val outValue = TypedValue()
+                ctx.theme.resolveAttribute(android.R.attr.selectableItemBackground, outValue, true)
+                appTitle.setBackgroundResource(outValue.resourceId)
+            } else {
+                appTitle.gravity = appLabelGravity
+                appTitle.setPadding(24.dpToPx(), 12.dpToPx(), 24.dpToPx(), 12.dpToPx())
+                appTitle.minHeight = 0
+                appTitle.background = null
             }
 
-            // Configure rename behavior
-            appRename.setOnClickListener {
+            fun openInlineRename() {
                 if (appModel.appPackage.isNotEmpty()) {
                     etAppRename.hint = getAppName(etAppRename.context, appModel.appPackage, appModel.user)
                     etAppRename.setText(appModel.appLabel)
                     etAppRename.setSelectAllOnFocus(true)
                     renameLayout.visibility = View.VISIBLE
                     appHideLayout.visibility = View.GONE
+                    appTitle.visibility = View.INVISIBLE
                     etAppRename.showKeyboard()
                     etAppRename.imeOptions = EditorInfo.IME_ACTION_DONE
                 }
             }
+
+            appTitle.setOnClickListener { clickListener(appModel) }
+
+            appTitle.setOnLongClickListener {
+                if (appModel.appPackage.isNotEmpty()) {
+                    if (glassMode) {
+                        val ctx = root.context
+                        val isShortcut = appModel is AppModel.PinnedShortcut
+                        val items = buildList {
+                            if (flag != Constants.FLAG_HIDDEN_APPS) {
+                                add(GlassMenuItem(1, ctx.getString(R.string.rename), iconRes = R.drawable.ic_rename))
+                            }
+                            if (!isShortcut) {
+                                val hideLabel = if (flag == Constants.FLAG_HIDDEN_APPS)
+                                    ctx.getString(R.string.adapter_show)
+                                else
+                                    ctx.getString(R.string.adapter_hide)
+                                add(GlassMenuItem(2, hideLabel, iconRes = R.drawable.ic_hide))
+                            }
+                            add(GlassMenuItem(3, ctx.getString(R.string.info), iconRes = R.drawable.ic_info))
+                            val deleteLabel = if (isShortcut) ctx.getString(R.string.remove) else ctx.getString(R.string.delete)
+                            add(GlassMenuItem(4, deleteLabel, destructive = true, iconRes = R.drawable.ic_delete))
+                        }
+                        GlassPopupMenu.show(
+                            context = ctx,
+                            anchor = appTitle,
+                            items = items,
+                            backdropSource = root.rootView,
+                            preferStart = true,
+                        ) { id ->
+                            when (id) {
+                                1 -> openInlineRename()
+                                2 -> appHideListener(appModel, bindingAdapterPosition)
+                                3 -> appInfoListener(appModel)
+                                4 -> appDeleteListener(appModel)
+                            }
+                        }
+                    } else {
+                        appDelete.alpha = when (
+                            appModel is AppModel.PinnedShortcut || !root.context.isSystemApp(appModel.appPackage, appModel.user)
+                        ) {
+                            true -> 1.0f
+                            false -> 0.5f
+                        }
+                        appDelete.text = if (appModel is AppModel.PinnedShortcut)
+                            root.context.getString(R.string.remove)
+                        else
+                            root.context.getString(R.string.delete)
+                        appHide.text = if (flag == Constants.FLAG_HIDDEN_APPS)
+                            root.context.getString(R.string.adapter_show)
+                        else
+                            root.context.getString(R.string.adapter_hide)
+                        appTitle.visibility = View.INVISIBLE
+                        appHide.alpha = when (appModel is AppModel.PinnedShortcut) {
+                            true -> 0.5f
+                            false -> 1.0f
+                        }
+                        appHideLayout.visibility = View.VISIBLE
+                        // Only allow renaming non hidden apps
+                        appRename.isVisible = flag != Constants.FLAG_HIDDEN_APPS
+                    }
+                }
+                true
+            }
+
+            // Configure rename behavior
+            appRename.setOnClickListener { openInlineRename() }
             etAppRename.onFocusChangeListener = View.OnFocusChangeListener { _, hasFocus ->
                 appTitle.visibility = if (hasFocus) View.INVISIBLE else View.VISIBLE
             }

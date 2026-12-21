@@ -18,6 +18,10 @@ import app.olauncher.databinding.DialogWidgetPickerBinding
 import app.olauncher.databinding.ItemWidgetPickerBinding
 import app.olauncher.helper.WidgetGridMath
 import app.olauncher.helper.createDialog
+import app.olauncher.helper.isDarkThemeOn
+import app.olauncher.ui.glass.LiquidGlassTokens
+import app.olauncher.ui.glass.createGlassCardDrawable
+import app.olauncher.ui.glass.isLiquidGlassEnabled
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -27,6 +31,8 @@ import kotlinx.coroutines.withContext
 
 object WidgetPickerDialog {
 
+    private val previewCache = java.util.concurrent.ConcurrentHashMap<String, Drawable>()
+
     private sealed class Row {
         data class Header(val appName: String) : Row()
         data class Entry(
@@ -34,7 +40,7 @@ object WidgetPickerDialog {
             val label: String,
             val colSpan: Int,
             val rowSpan: Int,
-            val preview: Drawable?,
+            var preview: Drawable?,
             val info: AppWidgetProviderInfo,
         ) : Row()
     }
@@ -63,7 +69,7 @@ object WidgetPickerDialog {
             }
         )
 
-        val adapter = PickerAdapter(displayedRows) { entry ->
+        val adapter = PickerAdapter(displayedRows, scope) { entry ->
             dialog.dismiss()
             onWidgetSelected(entry.info, entry.colSpan, entry.rowSpan)
         }
@@ -108,7 +114,7 @@ object WidgetPickerDialog {
         scope.launch {
             val loaded = withContext(Dispatchers.IO) {
                 val pm = context.packageManager
-                val density = context.resources.displayMetrics.densityDpi
+                val density = context.resources.displayMetrics.density
                 appWidgetManager.installedProviders.mapNotNull { info ->
                     try {
                         val pkg = info.provider.packageName
@@ -117,19 +123,19 @@ object WidgetPickerDialog {
                         val widgetLabel = info.loadLabel(pm).ifBlank { appLabel }
                         val (colSpan, rowSpan) = computeDefaultSpan(
                             info,
-                            context.resources.displayMetrics.density,
+                            density,
                             cellWidthDp,
                             cellHeightDp,
                             cols,
                             rows
                         )
-                        val preview = info.loadPreviewImage(context, density) ?: info.loadIcon(context, density)
+                        val cached = previewCache[info.provider.flattenToShortString()]
                         Row.Entry(
                             appName = appLabel,
                             label = widgetLabel,
                             colSpan = colSpan,
                             rowSpan = rowSpan,
-                            preview = preview,
+                            preview = cached,
                             info = info,
                         )
                     } catch (_: Exception) {
@@ -163,6 +169,7 @@ object WidgetPickerDialog {
 
     private class PickerAdapter(
         private val rows: List<Row>,
+        private val scope: CoroutineScope,
         private val onClick: (Row.Entry) -> Unit,
     ) : RecyclerView.Adapter<PickerAdapter.ViewHolder>() {
 
@@ -189,7 +196,48 @@ object WidgetPickerDialog {
                     b.widgetRow.isVisible = true
                     b.tvWidgetLabel.text = row.label
                     b.tvWidgetSize.text = b.root.context.getString(R.string.widget_size_format, row.colSpan, row.rowSpan)
-                    b.ivPreview.setImageDrawable(row.preview)
+                    val key = row.info.provider.flattenToShortString()
+                    b.ivPreview.tag = key
+                    val cached = row.preview ?: previewCache[key]
+                    b.ivPreview.setImageDrawable(cached)
+                    if (cached == null) {
+                        val ctx = b.root.context.applicationContext
+                        val dpi = ctx.resources.displayMetrics.densityDpi
+                        scope.launch {
+                            val drawable = withContext(Dispatchers.IO) {
+                                try {
+                                    row.info.loadPreviewImage(ctx, dpi) ?: row.info.loadIcon(ctx, dpi)
+                                } catch (_: Exception) {
+                                    null
+                                }
+                            }
+                            if (drawable != null) {
+                                row.preview = drawable
+                                previewCache[key] = drawable
+                                if (b.ivPreview.tag == key) {
+                                    b.ivPreview.setImageDrawable(drawable)
+                                }
+                            }
+                        }
+                    }
+                    if (b.root.context.isLiquidGlassEnabled()) {
+                        val isDark = b.root.context.isDarkThemeOn()
+                        b.widgetRow.background = android.graphics.drawable.GradientDrawable().apply {
+                            shape = android.graphics.drawable.GradientDrawable.RECTANGLE
+                            cornerRadius = LiquidGlassTokens.CARD_RADIUS_DP * b.root.resources.displayMetrics.density
+                            setColor(
+                                if (isDark) android.graphics.Color.argb(38, 255, 255, 255)
+                                else android.graphics.Color.argb(120, 255, 255, 255)
+                            )
+                            setStroke(
+                                1.coerceAtLeast((0.75f * b.root.resources.displayMetrics.density).toInt()),
+                                if (isDark) android.graphics.Color.argb(36, 255, 255, 255)
+                                else android.graphics.Color.argb(40, 0, 0, 0)
+                            )
+                        }
+                    } else {
+                        b.widgetRow.setBackgroundResource(R.drawable.rounded_rect_shade_color)
+                    }
                     b.widgetRow.setOnClickListener { onClick(row) }
                 }
             }

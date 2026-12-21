@@ -22,6 +22,7 @@ import app.olauncher.data.WidgetItem
 import app.olauncher.helper.WidgetGridMath
 import app.olauncher.helper.dpToPx
 import app.olauncher.helper.getColorFromAttr
+import app.olauncher.ui.glass.isLiquidGlassEnabled
 import kotlin.math.abs
 import kotlin.math.hypot
 import kotlin.math.roundToInt
@@ -151,10 +152,18 @@ class WidgetGridLayout @JvmOverloads constructor(
     }
 
     private fun refreshThemeColors() {
-        gridPaint.color = context.getColorFromAttr(R.attr.primaryShadeDarkColor)
-        borderPaint.color = context.getColorFromAttr(R.attr.primaryColor)
-        previewFillPaint.color = context.getColorFromAttr(R.attr.primaryShadeColor)
-        handleFillPaint.color = context.getColorFromAttr(R.attr.primaryColor)
+        val glassOn = context.isLiquidGlassEnabled()
+        if (glassOn) {
+            gridPaint.color = android.graphics.Color.argb(64, 255, 255, 255)
+            borderPaint.color = app.olauncher.ui.glass.LiquidGlassTokens.ACCENT
+            previewFillPaint.color = android.graphics.Color.argb(38, 255, 79, 123)
+            handleFillPaint.color = android.graphics.Color.WHITE
+        } else {
+            gridPaint.color = context.getColorFromAttr(R.attr.primaryShadeDarkColor)
+            borderPaint.color = context.getColorFromAttr(R.attr.primaryColor)
+            previewFillPaint.color = context.getColorFromAttr(R.attr.primaryShadeColor)
+            handleFillPaint.color = context.getColorFromAttr(R.attr.primaryColor)
+        }
     }
 
     fun setGridSize(newCols: Int, newRows: Int) {
@@ -182,27 +191,50 @@ class WidgetGridLayout @JvmOverloads constructor(
         infoLookup: (Int) -> AppWidgetProviderInfo?,
     ) {
         exitEditMode()
-        removeAllViews()
-        items.clear()
-        hostViews.clear()
-        providerInfos.clear()
+        val incomingIds = newItems.mapTo(hashSetOf()) { it.appWidgetId }
+        val prevById = items.associateBy { it.appWidgetId }
 
+        // 1. Remove only widgets that are no longer on this page
+        val removedIds = hostViews.keys.filter { it !in incomingIds }
+        for (id in removedIds) {
+            hostViews.remove(id)?.let { removeView(it) }
+            providerInfos.remove(id)
+        }
+
+        // 2. Reuse existing host views in-place; inflate only genuinely new widgets (instant add!)
+        items.clear()
+        var layoutChanged = removedIds.isNotEmpty()
         for (item in newItems) {
             val info = infoLookup(item.appWidgetId) ?: continue
-            val hostView = createHostView(item, info)
-            hostView.onWidgetLongPress = { view ->
-                val current = items.find { it.appWidgetId == view.appWidgetId }
-                if (current != null && editMode == EditMode.NONE) {
-                    onWidgetLongPress?.invoke(current, view)
+            val existingView = hostViews[item.appWidgetId]
+            if (existingView != null) {
+                items.add(item)
+                providerInfos[item.appWidgetId] = info
+                val prev = prevById[item.appWidgetId]
+                if (prev != item) {
+                    existingView.layoutParams = buildLayoutParams(item)
+                    updateWidgetSizeOptions(existingView, item)
+                    layoutChanged = true
                 }
+            } else {
+                val hostView = createHostView(item, info)
+                hostView.onWidgetLongPress = { view ->
+                    val current = items.find { it.appWidgetId == view.appWidgetId }
+                    if (current != null && editMode == EditMode.NONE) {
+                        onWidgetLongPress?.invoke(current, view)
+                    }
+                }
+                items.add(item)
+                hostViews[item.appWidgetId] = hostView
+                providerInfos[item.appWidgetId] = info
+                addView(hostView, buildLayoutParams(item))
+                layoutChanged = true
             }
-            items.add(item)
-            hostViews[item.appWidgetId] = hostView
-            providerInfos[item.appWidgetId] = info
-            addView(hostView, buildLayoutParams(item))
         }
-        requestLayout()
-        invalidate()
+        if (layoutChanged) {
+            requestLayout()
+            invalidate()
+        }
     }
 
     fun enterMoveMode(appWidgetId: Int) {
@@ -319,11 +351,13 @@ class WidgetGridLayout @JvmOverloads constructor(
         val cellHDp = cellHeightPx / density
         val padDp = widgetPaddingPx / density
         val size = WidgetGridMath.computeSizeRangeDp(item.colSpan, item.rowSpan, cellWDp, cellHDp, padDp)
+        if (size.minWidthDp <= 0 || size.minHeightDp <= 0) return
         val options = Bundle().apply {
             putInt(AppWidgetManager.OPTION_APPWIDGET_MIN_WIDTH, size.minWidthDp)
             putInt(AppWidgetManager.OPTION_APPWIDGET_MAX_WIDTH, size.maxWidthDp)
             putInt(AppWidgetManager.OPTION_APPWIDGET_MIN_HEIGHT, size.minHeightDp)
             putInt(AppWidgetManager.OPTION_APPWIDGET_MAX_HEIGHT, size.maxHeightDp)
+            putInt(AppWidgetManager.OPTION_APPWIDGET_HOST_CATEGORY, AppWidgetProviderInfo.WIDGET_CATEGORY_HOME_SCREEN)
         }
         try {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {

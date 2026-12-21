@@ -191,6 +191,7 @@
     <string name="no_widgets_found">No widgets found</string>
     <string name="no_space_on_page">No space on this page</string>
     <string name="widget_add_failed">Could not add widget</string>
+    <string name="widget_added">Widget added</string>
     <string name="widget_load_failed">Widget unavailable</string>
     <string name="widget_settings">Settings</string>
     <string name="widget_page_hint">Long press to add a widget</string>
@@ -203,4 +204,20 @@
     <string name="grid_rows">Rows</string>
     <string name="add_widget_to_home">Add widget to Home</string>
     <string name="apply">Apply</string>
+    <string name="liquid_glass_title">Liquid Glass &amp; Immersive</string>
+    <string name="liquid_glass_ui">Liquid Glass UI</string>
+    <string name="allow">Allow</string>
+    <string name="wallpaper_glass_access_msg">Android 13–16 requires All files access so Liquid Glass can read, blur, and refract your live wallpaper. Grant it on the next screen to enable the full glass effect.</string>
+    <string name="immersive_full_screen">Full-screen immersive mode</string>
+    <string name="glass_preset">Preset</string>
+    <string name="glass_preset_balanced">Balanced</string>
+    <string name="glass_preset_clear">Clear</string>
+    <string name="glass_preset_frosted">Frosted</string>
+    <string name="glass_top_edge">Top edge effect</string>
+    <string name="glass_bottom_edge">Bottom edge effect</string>
+    <string name="glass_background_blur">Background blur</string>
+    <string name="glass_intensity">Glass intensity</string>
+    <string name="glass_tint">Glass tint</string>
+    <string name="glass_highlight">Edge highlight</string>
+    <string name="glass_reduced_motion">Reduced motion</string>
 </resources>

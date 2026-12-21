@@ -394,6 +394,34 @@
                         tools:text="1.0" />
                 </FrameLayout>
 
+                <FrameLayout
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="12dp"
+                    android:layout_marginBottom="4dp">
+
+                    <TextView
+                        android:id="@+id/liquidGlassRow"
+                        style="@style/TextSmall"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:layout_marginStart="8dp"
+                        android:paddingVertical="8dp"
+                        android:text="@string/liquid_glass_ui"
+                        android:textColor="?attr/primaryColor" />
+
+                    <TextView
+                        android:id="@+id/liquidGlassValue"
+                        style="@style/TextSmallBold"
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:layout_gravity="end|center_vertical"
+                        android:layout_marginEnd="4dp"
+                        android:paddingVertical="8dp"
+                        android:paddingEnd="8dp"
+                        tools:text="ON" />
+                </FrameLayout>
+
             </LinearLayout>
 
             <LinearLayout

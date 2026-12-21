@@ -48,6 +48,7 @@ import app.olauncher.helper.shareApp
 import app.olauncher.helper.showLauncherSelector
 import app.olauncher.helper.showMessageDialog
 import app.olauncher.helper.showToast
+import app.olauncher.ui.glass.WallpaperBackdropProvider
 import app.olauncher.ui.widget.LauncherAppWidgetHostView
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
@@ -67,6 +68,7 @@ class MainActivity : AppCompatActivity() {
     private var timerJob: Job? = null
     private var isResumed = false
     private var profileReceiver: BroadcastReceiver? = null
+    private var wallpaperReceiver: BroadcastReceiver? = null
     private var launcherAppsCallback: LauncherApps.Callback? = null
     private var messageDialog: OlDialog? = null
 
@@ -91,12 +93,12 @@ class MainActivity : AppCompatActivity() {
         if (isEinkDisplay() || isSystemAnimationsDisabled()) theme.applyStyle(R.style.NoAnimationOverlay, true)
         // Initialize before ActivityMainBinding.inflate() so restored fragments can access them synchronously
         appWidgetManager = AppWidgetManager.getInstance(this)
-        appWidgetHost = object : AppWidgetHost(this, Constants.APP_WIDGET_HOST_ID) {
+        appWidgetHost = object : AppWidgetHost(applicationContext, Constants.APP_WIDGET_HOST_ID) {
             override fun onCreateView(
                 context: Context,
                 appWidgetId: Int,
                 appWidget: AppWidgetProviderInfo?,
-            ): AppWidgetHostView = LauncherAppWidgetHostView(context)
+            ): AppWidgetHostView = LauncherAppWidgetHostView(context.applicationContext)
         }
         binding = ActivityMainBinding.inflate(layoutInflater)
         setContentView(binding.root)
@@ -144,6 +146,14 @@ class MainActivity : AppCompatActivity() {
             }
             registerReceiver(profileReceiver, filter)
         }
+
+        wallpaperReceiver = object : BroadcastReceiver() {
+            override fun onReceive(context: Context?, intent: Intent?) {
+                WallpaperBackdropProvider.invalidate()
+                viewModel.notifyGlassConfigChanged()
+            }
+        }
+        registerReceiver(wallpaperReceiver, IntentFilter(Intent.ACTION_WALLPAPER_CHANGED))
     }
 
     override fun onStart() {
@@ -160,6 +170,25 @@ class MainActivity : AppCompatActivity() {
         isResumed = true
         viewModel.isPrivateSpaceToggling = false
         viewModel.getAppList()
+
+        // Refresh glass immediately if user just granted All files access for live wallpaper refraction
+        if (prefs.liquidGlassEnabled && !WallpaperBackdropProvider.hasRealWallpaperPixels()) {
+            val hasAccess = Build.VERSION.SDK_INT < Build.VERSION_CODES.R ||
+                android.os.Environment.isExternalStorageManager()
+            if (hasAccess) {
+                WallpaperBackdropProvider.invalidate()
+                viewModel.notifyGlassConfigChanged()
+            }
+        }
+
+        // Recover pending widget bind on OEMs (e.g. Vivo/Funtouch OS) where singleTask eats onActivityResult
+        viewModel.pendingWidgetAdd?.let { pending ->
+            val info = appWidgetManager.getAppWidgetInfo(pending.appWidgetId)
+            if (info != null && !pending.configuring) {
+                android.util.Log.d("OlauncherWidget", "Recovered bound widget ${pending.appWidgetId} in onResume")
+                viewModel.configureOrFinalizeWidget(this, pending, info)
+            }
+        }
     }
 
     private fun registerShortcutCallback() {
@@ -427,6 +456,12 @@ class MainActivity : AppCompatActivity() {
             } catch (_: Exception) {
             }
         }
+        wallpaperReceiver?.let {
+            try {
+                unregisterReceiver(it)
+            } catch (_: Exception) {
+            }
+        }
         super.onDestroy()
     }
 
@@ -446,11 +481,13 @@ class MainActivity : AppCompatActivity() {
 
             Constants.REQUEST_CODE_BIND_APPWIDGET -> {
                 val pending = viewModel.pendingWidgetAdd
-                if (resultCode == Activity.RESULT_OK && pending != null) {
-                    val info = appWidgetManager.getAppWidgetInfo(pending.appWidgetId)
+                val info = pending?.let { appWidgetManager.getAppWidgetInfo(it.appWidgetId) }
+                if (pending != null && (resultCode == Activity.RESULT_OK || info != null)) {
                     viewModel.configureOrFinalizeWidget(this, pending, info)
                 } else {
+                    android.util.Log.w("OlauncherWidget", "Bind canceled/failed: resultCode=$resultCode, pending=$pending")
                     viewModel.cancelPendingWidget(appWidgetHost)
+                    showToast(getString(R.string.widget_add_failed))
                 }
             }
 
@@ -458,6 +495,7 @@ class MainActivity : AppCompatActivity() {
                 if (resultCode == Activity.RESULT_OK) {
                     viewModel.finalizePendingWidget()
                 } else {
+                    android.util.Log.w("OlauncherWidget", "Configure canceled/failed: resultCode=$resultCode")
                     viewModel.cancelPendingWidget(appWidgetHost)
                 }
             }

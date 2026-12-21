@@ -33,6 +33,10 @@ import app.olauncher.helper.expandNotificationDrawer
 import app.olauncher.helper.hideStatusBar
 import app.olauncher.helper.showStatusBar
 import app.olauncher.helper.showToast
+import app.olauncher.ui.glass.GlassMenuItem
+import app.olauncher.ui.glass.GlassPopupMenu
+import app.olauncher.ui.glass.LiquidGlassTokens
+import app.olauncher.ui.glass.isLiquidGlassEnabled
 import app.olauncher.ui.widget.LauncherAppWidgetHostView
 import app.olauncher.ui.widget.WidgetGridLayout
 import app.olauncher.ui.widget.WidgetPickerDialog
@@ -69,7 +73,7 @@ class WidgetPageFragment : BaseFragment() {
         binding.lock.setOnClickListener { }
         binding.btnEditDone.setOnClickListener { binding.widgetGrid.exitEditMode() }
 
-        viewModel.widgetUpdated.observe(viewLifecycleOwner) { updatedPage ->
+        viewModel.widgetUpdated.observe(viewLifecycleOwner) { (updatedPage, _) ->
             if (updatedPage == pageIndex) {
                 loadWidgets()
             }
@@ -78,8 +82,30 @@ class WidgetPageFragment : BaseFragment() {
             binding.widgetGrid.setGridSize(prefs.widgetGridColumns, prefs.widgetGridRows)
             loadWidgets()
         }
+        viewModel.glassConfigChanged.observe(viewLifecycleOwner) {
+            applyGlassStyling()
+        }
 
+        applyGlassStyling()
         loadWidgets()
+    }
+
+    private fun applyGlassStyling() {
+        val glassOn = requireContext().isLiquidGlassEnabled()
+        val backdrop = activity?.findViewById<View>(android.R.id.content)
+        binding.btnEditDoneGlass.apply {
+            glassEnabled = glassOn
+            cornerRadiusDp = LiquidGlassTokens.PILL_RADIUS_DP
+            enablePressBulge = glassOn
+            setBackdropSource(if (glassOn) backdrop else null)
+        }
+        binding.btnEditDone.background = if (glassOn) null else requireContext().getDrawable(R.drawable.rounded_primary_gradient)
+        binding.emptyHintGlass.apply {
+            glassEnabled = glassOn
+            cornerRadiusDp = LiquidGlassTokens.PILL_RADIUS_DP
+            setBackdropSource(if (glassOn) backdrop else null)
+        }
+        binding.tvEmptyHint.alpha = if (glassOn) 0.92f else 0.55f
     }
 
     override fun onResume() {
@@ -105,9 +131,9 @@ class WidgetPageFragment : BaseFragment() {
                 WindowInsetsCompat.Type.systemBars() or WindowInsetsCompat.Type.displayCutout()
             )
             binding.widgetGrid.setPadding(baseH + bars.left, baseTop + bars.top, baseH + bars.right, baseBottom + bars.bottom)
-            (binding.btnEditDone.layoutParams as? FrameLayout.LayoutParams)?.let { lp ->
+            (binding.btnEditDoneGlass.layoutParams as? FrameLayout.LayoutParams)?.let { lp ->
                 lp.bottomMargin = baseDoneBottom + bars.bottom
-                binding.btnEditDone.layoutParams = lp
+                binding.btnEditDoneGlass.layoutParams = lp
             }
             insets
         }
@@ -124,7 +150,7 @@ class WidgetPageFragment : BaseFragment() {
             onEditModeChanged = { mode ->
                 val editing = mode != WidgetGridLayout.EditMode.NONE
                 viewModel.widgetPagerScrollEnabled.value = !editing
-                binding.btnEditDone.isVisible = mode == WidgetGridLayout.EditMode.RESIZE
+                binding.btnEditDoneGlass.isVisible = mode == WidgetGridLayout.EditMode.RESIZE
             }
         }
     }
@@ -149,31 +175,35 @@ class WidgetPageFragment : BaseFragment() {
             }
         }
 
-        binding.widgetGrid.setGridSize(prefs.widgetGridColumns, prefs.widgetGridRows)
+        val cols = prefs.widgetGridColumns
+        val rows = prefs.widgetGridRows
+        val reflowed = WidgetGridMath.reflowWidgetsForGrid(validItems, cols, rows)
+        if (reflowed != validItems) {
+            reflowed.forEach { prefs.upsertWidgetItem(it) }
+        }
+
+        binding.widgetGrid.setGridSize(cols, rows)
         binding.widgetGrid.setWidgets(
-            newItems = validItems,
+            newItems = reflowed,
             createHostView = { item, info ->
-                val view = host.createView(requireContext(), item.appWidgetId, info) as LauncherAppWidgetHostView
-                view.setAppWidget(item.appWidgetId, info)
-                view
+                host.createView(mainActivity.applicationContext, item.appWidgetId, info) as LauncherAppWidgetHostView
             },
             infoLookup = { id -> manager.getAppWidgetInfo(id) }
         )
-        binding.tvEmptyHint.isVisible = validItems.isEmpty()
+        binding.emptyHintGlass.isVisible = reflowed.isEmpty()
     }
 
     private fun showEmptyAreaMenu(x: Float, y: Float) {
-        val anchorX = x + binding.widgetGrid.left
-        val anchorY = y + binding.widgetGrid.top
-        showAnchoredPopup(anchorX, anchorY, configure = { menu ->
-            menu.add(Menu.NONE, MENU_ADD_WIDGET, 1, R.string.add_widget)
-            menu.add(Menu.NONE, MENU_ADD_PAGE, 2, R.string.add_page)
+        val items = buildList {
+            add(GlassMenuItem(MENU_ADD_WIDGET, getString(R.string.add_widget)))
+            add(GlassMenuItem(MENU_ADD_PAGE, getString(R.string.add_page)))
             if (prefs.widgetPageCount > Constants.MIN_HOME_PAGES) {
-                menu.add(Menu.NONE, MENU_REMOVE_PAGE, 3, R.string.remove_page)
+                add(GlassMenuItem(MENU_REMOVE_PAGE, getString(R.string.remove_page), destructive = true))
             }
-            menu.add(Menu.NONE, MENU_SETTINGS, 4, R.string.widget_settings)
-        }) { item ->
-            when (item.itemId) {
+            add(GlassMenuItem(MENU_SETTINGS, getString(R.string.widget_settings)))
+        }
+        showGlassMenu(x + binding.widgetGrid.left, y + binding.widgetGrid.top, items) { id ->
+            when (id) {
                 MENU_ADD_WIDGET -> openWidgetPicker()
                 MENU_ADD_PAGE -> addPage()
                 MENU_REMOVE_PAGE -> confirmAndRemovePage()
@@ -193,14 +223,15 @@ class WidgetPageFragment : BaseFragment() {
             widgetView.x + widgetView.width - 12.dpToPx()
         }
         val anchorY = widgetView.y + widgetView.height / 2f
-        showAnchoredPopup(anchorX, anchorY, configure = { menu ->
-            menu.add(Menu.NONE, MENU_MOVE_WIDGET, 1, R.string.move_widget)
+        val items = buildList {
+            add(GlassMenuItem(MENU_MOVE_WIDGET, getString(R.string.move_widget)))
             if (canResize) {
-                menu.add(Menu.NONE, MENU_RESIZE_WIDGET, 2, R.string.resize_widget)
+                add(GlassMenuItem(MENU_RESIZE_WIDGET, getString(R.string.resize_widget)))
             }
-            menu.add(Menu.NONE, MENU_REMOVE_WIDGET, 3, R.string.remove)
-        }) { menuItem ->
-            when (menuItem.itemId) {
+            add(GlassMenuItem(MENU_REMOVE_WIDGET, getString(R.string.remove), destructive = true))
+        }
+        showGlassMenu(anchorX, anchorY, items) { id ->
+            when (id) {
                 MENU_MOVE_WIDGET -> binding.widgetGrid.enterMoveMode(item.appWidgetId)
                 MENU_RESIZE_WIDGET -> binding.widgetGrid.enterResizeMode(item.appWidgetId)
                 MENU_REMOVE_WIDGET -> removeWidget(item.appWidgetId)
@@ -208,30 +239,29 @@ class WidgetPageFragment : BaseFragment() {
         }
     }
 
-    private fun showAnchoredPopup(
+    private fun showGlassMenu(
         rawX: Float,
         rawY: Float,
-        configure: (Menu) -> Unit,
-        onItemClick: (android.view.MenuItem) -> Unit,
+        items: List<GlassMenuItem>,
+        onItemClick: (Int) -> Unit,
     ) {
-        val safeMargin = 16.dpToPx().toFloat()
-        val maxW = (binding.widgetPageRoot.width - safeMargin).coerceAtLeast(safeMargin)
-        val maxH = (binding.widgetPageRoot.height - safeMargin).coerceAtLeast(safeMargin)
-        val x = rawX.coerceIn(safeMargin, maxW)
-        val y = rawY.coerceIn(safeMargin, maxH)
-        binding.popupAnchor.x = x
-        binding.popupAnchor.y = y
-
-        // Open to the right when anchored on the left half so items never clip off x=0
-        val gravity = if (x < binding.widgetPageRoot.width / 2f) Gravity.START else Gravity.END
-        PopupMenu(requireContext(), binding.popupAnchor, gravity).apply {
-            configure(menu)
-            setOnMenuItemClickListener {
-                onItemClick(it)
-                true
-            }
-            show()
-        }
+        val loc = IntArray(2)
+        binding.widgetPageRoot.getLocationOnScreen(loc)
+        val screenX = loc[0] + rawX
+        val screenY = loc[1] + rawY
+        val preferStart = rawX < binding.widgetPageRoot.width / 2f
+        binding.popupAnchor.x = rawX.coerceIn(0f, (binding.widgetPageRoot.width - 1).coerceAtLeast(0).toFloat())
+        binding.popupAnchor.y = rawY.coerceIn(0f, (binding.widgetPageRoot.height - 1).coerceAtLeast(0).toFloat())
+        GlassPopupMenu.show(
+            context = requireContext(),
+            anchor = binding.popupAnchor,
+            items = items,
+            backdropSource = activity?.findViewById(android.R.id.content),
+            preferStart = preferStart,
+            screenX = screenX,
+            screenY = screenY,
+            onItemClick = onItemClick,
+        )
     }
 
     private fun openWidgetPicker() {
@@ -248,7 +278,7 @@ class WidgetPageFragment : BaseFragment() {
             rows = rows,
             onWidgetSelected = { providerInfo, colSpan, rowSpan ->
                 val slot = WidgetGridMath.findFirstAvailableSlot(
-                    items = binding.widgetGrid.getCurrentItems(),
+                    items = prefs.getWidgetsForPage(pageIndex),
                     colSpan = colSpan,
                     rowSpan = rowSpan,
                     cols = cols,
@@ -279,7 +309,7 @@ class WidgetPageFragment : BaseFragment() {
             mainActivity.appWidgetHost.deleteAppWidgetId(appWidgetId)
         } catch (_: Exception) {
         }
-        binding.tvEmptyHint.isVisible = binding.widgetGrid.getCurrentItems().isEmpty()
+        binding.emptyHintGlass.isVisible = binding.widgetGrid.getCurrentItems().isEmpty()
     }
 
     private fun addPage() {
@@ -298,6 +328,7 @@ class WidgetPageFragment : BaseFragment() {
             title = R.string.remove_page,
             message = R.string.remove_page_confirm,
             action = R.string.remove,
+            destructiveAction = true,
             onAction = { executeRemovePage() }
         ).showRespectingStatusBar()
     }

@@ -126,6 +126,8 @@ class Prefs(context: Context) {
     private val WIDGET_GRID_COLUMNS = "WIDGET_GRID_COLUMNS"
     private val WIDGET_GRID_ROWS = "WIDGET_GRID_ROWS"
 
+    private val LIQUID_GLASS_ENABLED = "LIQUID_GLASS_ENABLED"
+
     private val prefs: SharedPreferences = context.getSharedPreferences(PREFS_FILENAME, 0)
 
     var firstOpen: Boolean
@@ -674,6 +676,10 @@ class Prefs(context: Context) {
         set(value) = prefs.edit {
             putInt(WIDGET_GRID_ROWS, value.coerceIn(Constants.MIN_WIDGET_GRID_ROWS, Constants.MAX_WIDGET_GRID_ROWS))
         }
+
+    var liquidGlassEnabled: Boolean
+        get() = prefs.getBoolean(LIQUID_GLASS_ENABLED, true)
+        set(value) = prefs.edit { putBoolean(LIQUID_GLASS_ENABLED, value) }
 
     private var widgetItemsJson: String
         get() = prefs.getString(WIDGET_ITEMS_JSON, "[]") ?: "[]"

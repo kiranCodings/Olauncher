@@ -80,6 +80,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         val row: Int,
         val colSpan: Int,
         val rowSpan: Int,
+        var configuring: Boolean = false,
     )
 
     val currentHomePage = MutableLiveData(0)
@@ -87,10 +88,24 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     val triggerSwipeRightOnHome = SingleLiveEvent<Unit?>()
     val widgetPagerScrollEnabled = MutableLiveData(true)
     val widgetPagesChanged = SingleLiveEvent<Int?>()
-    val widgetUpdated = SingleLiveEvent<Int?>()
-    val widgetGridChanged = SingleLiveEvent<Unit?>()
+    // Multi-observer broadcast channels (never use SingleLiveEvent when multiple ViewPager2 pages observe!)
+    val widgetUpdated = MutableLiveData<Pair<Int, Long>>()
+    val widgetGridChanged = MutableLiveData<Long>()
     val requestAddHomeWidget = SingleLiveEvent<Unit?>()
+    val glassConfigChanged = MutableLiveData<Long>()
     var pendingWidgetAdd: PendingWidgetAdd? = null
+
+    fun notifyWidgetUpdated(pageIndex: Int) {
+        widgetUpdated.postValue(pageIndex to System.nanoTime())
+    }
+
+    fun notifyWidgetGridChanged() {
+        widgetGridChanged.postValue(System.nanoTime())
+    }
+
+    fun notifyGlassConfigChanged() {
+        glassConfigChanged.postValue(System.nanoTime())
+    }
 
     fun finalizePendingWidget(): Boolean {
         val pending = pendingWidgetAdd ?: return false
@@ -105,7 +120,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 rowSpan = pending.rowSpan,
             )
         )
-        widgetUpdated.postValue(pending.pageIndex)
+        notifyWidgetUpdated(pending.pageIndex)
+        appContext.showToast(appContext.getString(R.string.widget_added))
         return true
     }
 
@@ -147,11 +163,19 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         )
         pendingWidgetAdd = pending
 
+        val bindOptions = android.os.Bundle().apply {
+            putInt(
+                AppWidgetManager.OPTION_APPWIDGET_HOST_CATEGORY,
+                AppWidgetProviderInfo.WIDGET_CATEGORY_HOME_SCREEN
+            )
+        }
         val bound = try {
-            manager.bindAppWidgetIdIfAllowed(appWidgetId, providerInfo.profile, providerInfo.provider, null)
-        } catch (_: Exception) {
+            manager.bindAppWidgetIdIfAllowed(appWidgetId, providerInfo.profile, providerInfo.provider, bindOptions)
+        } catch (e: Exception) {
+            android.util.Log.w("OlauncherWidget", "bindAppWidgetIdIfAllowed threw: ${e.message}")
             false
         }
+        android.util.Log.d("OlauncherWidget", "startAddWidget id=$appWidgetId provider=${providerInfo.provider} bound=$bound")
 
         if (bound) {
             configureOrFinalizeWidget(activity, pending, providerInfo)
@@ -161,9 +185,11 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     putExtra(AppWidgetManager.EXTRA_APPWIDGET_ID, appWidgetId)
                     putExtra(AppWidgetManager.EXTRA_APPWIDGET_PROVIDER, providerInfo.provider)
                     putExtra(AppWidgetManager.EXTRA_APPWIDGET_PROVIDER_PROFILE, providerInfo.profile)
+                    putExtra(AppWidgetManager.EXTRA_APPWIDGET_OPTIONS, bindOptions)
                 }
                 activity.startActivityForResult(bindIntent, Constants.REQUEST_CODE_BIND_APPWIDGET)
-            } catch (_: Exception) {
+            } catch (e: Exception) {
+                android.util.Log.w("OlauncherWidget", "ACTION_APPWIDGET_BIND failed: ${e.message}")
                 cancelPendingWidget(host)
                 appContext.showToast(appContext.getString(R.string.widget_add_failed))
             }
@@ -176,6 +202,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         providerInfo: AppWidgetProviderInfo?,
     ) {
         if (providerInfo?.configure != null) {
+            pending.configuring = true
             try {
                 activity.appWidgetHost.startAppWidgetConfigureActivityForResult(
                     activity,
@@ -184,7 +211,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     Constants.REQUEST_CODE_CONFIGURE_APPWIDGET,
                     null
                 )
-            } catch (_: Exception) {
+            } catch (e: Exception) {
+                android.util.Log.w("OlauncherWidget", "Configure failed: ${e.message}")
                 cancelPendingWidget(activity.appWidgetHost)
                 appContext.showToast(appContext.getString(R.string.widget_add_failed))
             }

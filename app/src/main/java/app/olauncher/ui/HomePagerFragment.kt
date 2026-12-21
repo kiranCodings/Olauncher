@@ -26,8 +26,12 @@ import app.olauncher.data.Prefs
 import app.olauncher.databinding.FragmentHomePagerBinding
 import app.olauncher.helper.dpToPx
 import app.olauncher.helper.getColorFromAttr
+import app.olauncher.helper.isDarkThemeOn
 import app.olauncher.helper.isEinkDisplay
 import app.olauncher.helper.isSystemAnimationsDisabled
+import app.olauncher.ui.glass.LiquidGlassTokens
+import app.olauncher.ui.glass.createEdgeScrimDrawable
+import app.olauncher.ui.glass.isLiquidGlassEnabled
 import kotlin.math.abs
 
 class HomePagerFragment : BaseFragment() {
@@ -88,13 +92,28 @@ class HomePagerFragment : BaseFragment() {
             .coerceIn(0, (pageIds.size - 1).coerceAtLeast(0))
         binding.homeViewPager.setCurrentItem(initialPage, false)
         updatePageIndicator(initialPage)
+        applyGlassChrome()
 
         initObservers()
     }
 
+    private fun applyGlassChrome() {
+        val glassOn = requireContext().isLiquidGlassEnabled()
+        val isDark = requireContext().isDarkThemeOn()
+        binding.pageIndicatorGlass.glassEnabled = glassOn
+        binding.pageIndicatorGlass.cornerRadiusDp = LiquidGlassTokens.PILL_RADIUS_DP
+        binding.pageIndicatorGlass.setBackdropSource(if (glassOn) binding.homeViewPager else null)
+        binding.topEdgeScrim.visibility = if (glassOn) View.VISIBLE else View.GONE
+        binding.bottomEdgeScrim.visibility = if (glassOn) View.VISIBLE else View.GONE
+        if (glassOn) {
+            binding.topEdgeScrim.background = createEdgeScrimDrawable(isTop = true, isDark = isDark)
+            binding.bottomEdgeScrim.background = createEdgeScrimDrawable(isTop = false, isDark = isDark)
+        }
+    }
+
     private fun applyIndicatorInsets() {
         val baseBottomMargin = 20.dpToPx()
-        ViewCompat.setOnApplyWindowInsetsListener(binding.pageIndicator) { indicator, insets ->
+        ViewCompat.setOnApplyWindowInsetsListener(binding.pageIndicatorGlass) { indicator, insets ->
             val navBottom = insets.getInsets(WindowInsetsCompat.Type.navigationBars()).bottom
             val lp = indicator.layoutParams as? FrameLayout.LayoutParams
             if (lp != null) {
@@ -127,6 +146,11 @@ class HomePagerFragment : BaseFragment() {
 
         viewModel.updateSwipeApps.observe(viewLifecycleOwner) {
             syncPagerInputState()
+        }
+
+        viewModel.glassConfigChanged.observe(viewLifecycleOwner) {
+            applyGlassChrome()
+            updatePageIndicator(binding.homeViewPager.currentItem)
         }
 
         viewModel.goToHomePage.observe(viewLifecycleOwner) {
@@ -190,16 +214,30 @@ class HomePagerFragment : BaseFragment() {
 
         val activeColor = requireContext().getColorFromAttr(R.attr.primaryColor)
         val inactiveColor = requireContext().getColorFromAttr(R.attr.primaryColorTrans50)
+        val dotSize = 6.dpToPx()
+        val activeWidth = 18.dpToPx()
+        val glassOn = requireContext().isLiquidGlassEnabled()
         for (i in 0 until container.childCount) {
             val dot = container.getChildAt(i)
+            val isActive = i == selectedIndex
+            val lp = dot.layoutParams as? LinearLayout.LayoutParams
+            if (lp != null) {
+                val targetW = if (glassOn && isActive) activeWidth else dotSize
+                if (lp.width != targetW) {
+                    lp.width = targetW
+                    dot.layoutParams = lp
+                }
+            }
             val drawable = dot.background as? GradientDrawable
-            drawable?.setColor(if (i == selectedIndex) activeColor else inactiveColor)
+            drawable?.shape = GradientDrawable.RECTANGLE
+            drawable?.cornerRadius = dotSize / 2f
+            drawable?.setColor(if (isActive) activeColor else inactiveColor)
         }
     }
 
     private fun showIndicatorTemporarily(autoHide: Boolean = true) {
         indicatorHandler.removeCallbacks(hideIndicatorRunnable)
-        val indicator = _binding?.pageIndicator ?: return
+        val indicator = _binding?.pageIndicatorGlass ?: return
         indicator.animate().cancel()
         if (noAnimations()) {
             indicator.alpha = 1f
@@ -212,7 +250,7 @@ class HomePagerFragment : BaseFragment() {
     }
 
     private fun fadeOutIndicator() {
-        val indicator = _binding?.pageIndicator ?: return
+        val indicator = _binding?.pageIndicatorGlass ?: return
         indicator.animate().cancel()
         if (noAnimations()) {
             indicator.alpha = 0f

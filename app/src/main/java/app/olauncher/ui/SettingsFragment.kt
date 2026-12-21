@@ -30,6 +30,9 @@ import app.olauncher.databinding.DialogTextSizeBinding
 import app.olauncher.databinding.DialogWidgetGridSizeBinding
 import app.olauncher.databinding.FragmentSettingsBinding
 import app.olauncher.helper.WidgetGridMath
+import app.olauncher.ui.glass.LiquidGlassTokens
+import app.olauncher.ui.glass.createGlassCardDrawable
+import app.olauncher.ui.glass.isLiquidGlassEnabled
 import app.olauncher.helper.appUsagePermissionGranted
 import app.olauncher.helper.createDialog
 import app.olauncher.helper.getColorFromAttr
@@ -96,6 +99,8 @@ class SettingsFragment : BaseFragment(), View.OnClickListener, View.OnLongClickL
         populateSwipeApps()
         populateActionHints()
         populateWidgetGridSize()
+        populateLiquidGlass()
+        applySettingsGlass()
         initClickListeners()
         initObservers()
 
@@ -132,6 +137,7 @@ class SettingsFragment : BaseFragment(), View.OnClickListener, View.OnLongClickL
                 viewModel.requestAddHomeWidget.call()
             }
             R.id.widgetGridSize -> showWidgetGridSizeDialog()
+            R.id.liquidGlassRow, R.id.liquidGlassValue -> toggleLiquidGlass()
 
             R.id.aboutOlauncher -> {
                 prefs.aboutClicked = true
@@ -199,6 +205,9 @@ class SettingsFragment : BaseFragment(), View.OnClickListener, View.OnLongClickL
         binding.swipeRightApp.setOnClickListener(this)
         binding.addWidgetToHome.setOnClickListener(this)
         binding.widgetGridSize.setOnClickListener(this)
+        (binding.widgetGridSize.parent as? View)?.setOnClickListener { showWidgetGridSizeDialog() }
+        binding.liquidGlassRow.setOnClickListener(this)
+        binding.liquidGlassValue.setOnClickListener(this)
         binding.appThemeText.setOnClickListener(this)
         binding.textSizeValue.setOnClickListener(this)
         binding.boldFont.setOnClickListener(this)
@@ -677,6 +686,119 @@ class SettingsFragment : BaseFragment(), View.OnClickListener, View.OnLongClickL
         )
     }
 
+    private fun populateLiquidGlass() {
+        val enabled = prefs.liquidGlassEnabled
+        binding.liquidGlassValue.text = getString(if (enabled) R.string.on else R.string.off)
+        if (enabled) {
+            binding.liquidGlassValue.setTextColor(LiquidGlassTokens.ACCENT)
+        } else {
+            binding.liquidGlassValue.setTextColor(requireContext().getColorFromAttr(R.attr.primaryColor))
+        }
+    }
+
+    private fun toggleLiquidGlass() {
+        prefs.liquidGlassEnabled = !prefs.liquidGlassEnabled
+        populateLiquidGlass()
+        applySettingsGlass()
+        viewModel.notifyGlassConfigChanged()
+        if (prefs.liquidGlassEnabled &&
+            Build.VERSION.SDK_INT >= Build.VERSION_CODES.R &&
+            !android.os.Environment.isExternalStorageManager()
+        ) {
+            showWallpaperGlassAccessDialog()
+        }
+    }
+
+    private fun showWallpaperGlassAccessDialog() {
+        val ctx = requireContext()
+        showDialog(
+            ctx.createDialog(
+                title = R.string.liquid_glass_ui,
+                action = R.string.allow,
+                message = R.string.wallpaper_glass_access_msg,
+                neutral = R.string.not_now,
+                onAction = {
+                    try {
+                        val intent = Intent(
+                            Settings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION,
+                            android.net.Uri.parse("package:${ctx.packageName}")
+                        )
+                        startActivity(intent)
+                    } catch (_: Exception) {
+                        startActivity(Intent(Settings.ACTION_MANAGE_ALL_FILES_ACCESS_PERMISSION))
+                    }
+                },
+            )
+        )
+    }
+
+    /**
+     * Floats every Settings card as a live refractive [LiquidGlassView] directly over the
+     * user's wallpaper when Liquid Glass is ON (no opaque black background hiding the wallpaper!),
+     * or restores Olauncher's original theme styling when OFF.
+     */
+    private fun applySettingsGlass() {
+        val glassOn = requireContext().isLiquidGlassEnabled()
+        val root = binding.root
+        if (glassOn) {
+            root.setBackgroundColor(android.graphics.Color.TRANSPARENT)
+        } else {
+            root.setBackgroundColor(requireContext().getColorFromAttr(R.attr.primaryShadeDarkColor))
+        }
+        val container = binding.scrollLayout
+        val scrollView = container.parent as? android.widget.ScrollView
+        for (i in 0 until container.childCount) {
+            val child = container.getChildAt(i)
+            if (child is app.olauncher.ui.glass.LiquidGlassView) {
+                child.glassEnabled = glassOn
+                child.cornerRadiusDp = LiquidGlassTokens.CARD_RADIUS_DP
+                child.sampleForegroundViews = false // Wallpaper-only refraction keeps scroll silky 60fps
+                val inner = child.getChildAt(0)
+                if (glassOn) {
+                    inner?.background = null
+                } else {
+                    inner?.setBackgroundResource(R.drawable.rounded_rect_shade_color)
+                }
+            } else if (child is android.widget.LinearLayout && child.paddingLeft > 0) {
+                if (glassOn) {
+                    // Wrap once in LiquidGlassView preserving original layout margins
+                    val lp = child.layoutParams as android.widget.LinearLayout.LayoutParams
+                    val wrapperLp = android.widget.LinearLayout.LayoutParams(lp.width, lp.height).apply {
+                        leftMargin = lp.leftMargin
+                        rightMargin = lp.rightMargin
+                        topMargin = lp.topMargin
+                        bottomMargin = lp.bottomMargin
+                        marginStart = lp.marginStart
+                        marginEnd = lp.marginEnd
+                    }
+                    val glass = app.olauncher.ui.glass.LiquidGlassView(requireContext()).apply {
+                        cornerRadiusDp = LiquidGlassTokens.CARD_RADIUS_DP
+                        sampleForegroundViews = false
+                        glassEnabled = true
+                    }
+                    child.background = null
+                    val innerLp = android.widget.FrameLayout.LayoutParams(
+                        android.view.ViewGroup.LayoutParams.MATCH_PARENT,
+                        android.view.ViewGroup.LayoutParams.WRAP_CONTENT
+                    )
+                    container.removeViewAt(i)
+                    glass.addView(child, innerLp)
+                    container.addView(glass, i, wrapperLp)
+                } else {
+                    child.setBackgroundResource(R.drawable.rounded_rect_shade_color)
+                }
+            }
+        }
+        // Keep wallpaper refraction aligned pixel-for-pixel while scrolling Settings
+        scrollView?.setOnScrollChangeListener { _, _, _, _, _ ->
+            if (!requireContext().isLiquidGlassEnabled()) return@setOnScrollChangeListener
+            for (i in 0 until container.childCount) {
+                val c = container.getChildAt(i)
+                if (c is app.olauncher.ui.glass.LiquidGlassView) c.invalidate()
+            }
+        }
+    }
+
     private fun showWidgetGridSizeDialog() {
         var selectedCols = prefs.widgetGridColumns
         var selectedRows = prefs.widgetGridRows
@@ -692,7 +814,7 @@ class SettingsFragment : BaseFragment(), View.OnClickListener, View.OnLongClickL
                 }
                 prefs.saveWidgetItems(reflowed)
                 populateWidgetGridSize()
-                viewModel.widgetGridChanged.call()
+                viewModel.notifyWidgetGridChanged()
             },
             content = { container ->
                 val b = DialogWidgetGridSizeBinding.inflate(LayoutInflater.from(container.context), container, false)

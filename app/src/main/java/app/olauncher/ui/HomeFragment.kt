@@ -52,6 +52,10 @@ import app.olauncher.helper.setPlainWallpaperByTheme
 import app.olauncher.helper.showToast
 import app.olauncher.listener.OnSwipeTouchListener
 import app.olauncher.listener.ViewSwipeTouchListener
+import app.olauncher.ui.glass.GlassMenuItem
+import app.olauncher.ui.glass.GlassPopupMenu
+import app.olauncher.ui.glass.LiquidGlassTokens
+import app.olauncher.ui.glass.isLiquidGlassEnabled
 import app.olauncher.ui.widget.LauncherAppWidgetHostView
 import app.olauncher.ui.widget.WidgetGridLayout
 import app.olauncher.ui.widget.WidgetPickerDialog
@@ -225,7 +229,7 @@ class HomeFragment : BaseFragment(), View.OnClickListener, View.OnLongClickListe
         viewModel.triggerSwipeRightOnHome.observe(viewLifecycleOwner) {
             if ((viewModel.currentHomePage.value ?: 0) == 0) openSwipeRightApp()
         }
-        viewModel.widgetUpdated.observe(viewLifecycleOwner) { updatedPage ->
+        viewModel.widgetUpdated.observe(viewLifecycleOwner) { (updatedPage, _) ->
             if (updatedPage == 0) loadHomeWidgets()
         }
         viewModel.widgetGridChanged.observe(viewLifecycleOwner) {
@@ -238,6 +242,10 @@ class HomeFragment : BaseFragment(), View.OnClickListener, View.OnLongClickListe
                 if (_binding != null) openHomeWidgetPicker()
             }
         }
+        viewModel.glassConfigChanged.observe(viewLifecycleOwner) {
+            applyHomeGlassStyling()
+        }
+        applyHomeGlassStyling()
         // Home button for recents feature disabled
         // viewModel.showRecentApps.observe(viewLifecycleOwner) {
         //     binding.recents.performClick()
@@ -767,6 +775,18 @@ class HomeFragment : BaseFragment(), View.OnClickListener, View.OnLongClickListe
         _binding = null
     }
 
+    private fun applyHomeGlassStyling() {
+        val glassOn = requireContext().isLiquidGlassEnabled()
+        val backdrop = activity?.findViewById<View>(android.R.id.content)
+        binding.btnHomeEditDoneGlass.apply {
+            glassEnabled = glassOn
+            cornerRadiusDp = LiquidGlassTokens.PILL_RADIUS_DP
+            enablePressBulge = glassOn
+            setBackdropSource(if (glassOn) backdrop else null)
+        }
+        binding.btnHomeEditDone.background = if (glassOn) null else requireContext().getDrawable(R.drawable.rounded_primary_gradient)
+    }
+
     private fun initHomeWidgetGrid() {
         val baseH = 12.dpToPx()
         val baseTop = 16.dpToPx()
@@ -782,9 +802,9 @@ class HomeFragment : BaseFragment(), View.OnClickListener, View.OnLongClickListe
                 baseH + bars.right,
                 baseBottom + bars.bottom
             )
-            (binding.btnHomeEditDone.layoutParams as? FrameLayout.LayoutParams)?.let { lp ->
+            (binding.btnHomeEditDoneGlass.layoutParams as? FrameLayout.LayoutParams)?.let { lp ->
                 lp.bottomMargin = baseDoneBottom + bars.bottom
-                binding.btnHomeEditDone.layoutParams = lp
+                binding.btnHomeEditDoneGlass.layoutParams = lp
             }
             binding.mainLayout.post { if (_binding != null) updateHomeBlockedCells() }
             insets
@@ -798,7 +818,7 @@ class HomeFragment : BaseFragment(), View.OnClickListener, View.OnLongClickListe
             onEditModeChanged = { mode ->
                 val editing = mode != WidgetGridLayout.EditMode.NONE
                 viewModel.widgetPagerScrollEnabled.value = !editing
-                binding.btnHomeEditDone.isVisible = mode == WidgetGridLayout.EditMode.RESIZE
+                binding.btnHomeEditDoneGlass.isVisible = mode == WidgetGridLayout.EditMode.RESIZE
                 if (editing) updateHomeBlockedCells()
             }
         }
@@ -870,13 +890,17 @@ class HomeFragment : BaseFragment(), View.OnClickListener, View.OnLongClickListe
                 validItems.add(item)
             }
         }
-        binding.homeWidgetGrid.setGridSize(prefs.widgetGridColumns, prefs.widgetGridRows)
+        val cols = prefs.widgetGridColumns
+        val rows = prefs.widgetGridRows
+        val reflowed = WidgetGridMath.reflowWidgetsForGrid(validItems, cols, rows, binding.homeWidgetGrid.blockedCells)
+        if (reflowed != validItems) {
+            reflowed.forEach { prefs.upsertWidgetItem(it) }
+        }
+        binding.homeWidgetGrid.setGridSize(cols, rows)
         binding.homeWidgetGrid.setWidgets(
-            newItems = validItems,
+            newItems = reflowed,
             createHostView = { item, info ->
-                val view = host.createView(requireContext(), item.appWidgetId, info) as LauncherAppWidgetHostView
-                view.setAppWidget(item.appWidgetId, info)
-                view
+                host.createView(mainActivity.applicationContext, item.appWidgetId, info) as LauncherAppWidgetHostView
             },
             infoLookup = { id -> manager.getAppWidgetInfo(id) }
         )
@@ -897,7 +921,7 @@ class HomeFragment : BaseFragment(), View.OnClickListener, View.OnLongClickListe
             rows = rows,
             onWidgetSelected = { providerInfo, colSpan, rowSpan ->
                 val slot = WidgetGridMath.findFirstAvailableSlot(
-                    items = binding.homeWidgetGrid.getCurrentItems(),
+                    items = prefs.getWidgetsForPage(0),
                     colSpan = colSpan,
                     rowSpan = rowSpan,
                     cols = cols,
@@ -932,33 +956,40 @@ class HomeFragment : BaseFragment(), View.OnClickListener, View.OnLongClickListe
             widgetView.x + widgetView.width - 12.dpToPx()
         }
         val rawY = widgetView.y + widgetView.height / 2f
-        val safeMargin = 16.dpToPx().toFloat()
-        val x = rawX.coerceIn(safeMargin, (binding.mainLayout.width - safeMargin).coerceAtLeast(safeMargin))
-        val y = rawY.coerceIn(safeMargin, (binding.mainLayout.height - safeMargin).coerceAtLeast(safeMargin))
-        binding.homePopupAnchor.x = x
-        binding.homePopupAnchor.y = y
-        val gravity = if (x < binding.mainLayout.width / 2f) Gravity.START else Gravity.END
+        val loc = IntArray(2)
+        binding.mainLayout.getLocationOnScreen(loc)
+        val screenX = loc[0] + rawX
+        val screenY = loc[1] + rawY
+        val preferStart = rawX < binding.mainLayout.width / 2f
+        binding.homePopupAnchor.x = rawX.coerceIn(0f, (binding.mainLayout.width - 1).coerceAtLeast(0).toFloat())
+        binding.homePopupAnchor.y = rawY.coerceIn(0f, (binding.mainLayout.height - 1).coerceAtLeast(0).toFloat())
 
-        PopupMenu(requireContext(), binding.homePopupAnchor, gravity).apply {
-            menu.add(Menu.NONE, 1, 1, R.string.move_widget)
-            if (canResize) menu.add(Menu.NONE, 2, 2, R.string.resize_widget)
-            menu.add(Menu.NONE, 3, 3, R.string.remove)
-            setOnMenuItemClickListener { menuItem ->
-                when (menuItem.itemId) {
-                    1 -> binding.homeWidgetGrid.enterMoveMode(item.appWidgetId)
-                    2 -> binding.homeWidgetGrid.enterResizeMode(item.appWidgetId)
-                    3 -> {
-                        prefs.removeWidgetItem(item.appWidgetId)
-                        binding.homeWidgetGrid.removeWidgetView(item.appWidgetId)
-                        try {
-                            mainActivity.appWidgetHost.deleteAppWidgetId(item.appWidgetId)
-                        } catch (_: Exception) {
-                        }
+        val items = buildList {
+            add(GlassMenuItem(1, getString(R.string.move_widget)))
+            if (canResize) add(GlassMenuItem(2, getString(R.string.resize_widget)))
+            add(GlassMenuItem(3, getString(R.string.remove), destructive = true))
+        }
+        GlassPopupMenu.show(
+            context = requireContext(),
+            anchor = binding.homePopupAnchor,
+            items = items,
+            backdropSource = activity?.findViewById(android.R.id.content),
+            preferStart = preferStart,
+            screenX = screenX,
+            screenY = screenY,
+        ) { id ->
+            when (id) {
+                1 -> binding.homeWidgetGrid.enterMoveMode(item.appWidgetId)
+                2 -> binding.homeWidgetGrid.enterResizeMode(item.appWidgetId)
+                3 -> {
+                    prefs.removeWidgetItem(item.appWidgetId)
+                    binding.homeWidgetGrid.removeWidgetView(item.appWidgetId)
+                    try {
+                        mainActivity.appWidgetHost.deleteAppWidgetId(item.appWidgetId)
+                    } catch (_: Exception) {
                     }
                 }
-                true
             }
-            show()
         }
     }
 }

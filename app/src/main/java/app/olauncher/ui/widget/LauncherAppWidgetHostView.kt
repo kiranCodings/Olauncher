@@ -97,12 +97,17 @@ class LauncherAppWidgetHostView(context: Context) : AppWidgetHostView(context) {
     }
 
     override fun getErrorView(): View {
+        android.util.Log.w("OlauncherWidget", "Widget failed to inflate: id=$appWidgetId provider=${appWidgetInfo?.provider}")
         return TextView(context).apply {
             text = context.getString(R.string.widget_load_failed)
             gravity = Gravity.CENTER
             textSize = 13f
-            setTextColor(context.getColorFromAttr(R.attr.primaryColorTrans80))
-            setBackgroundColor(context.getColorFromAttr(R.attr.primaryShadeColor))
+            setTextColor(android.graphics.Color.argb(210, 255, 255, 255))
+            background = android.graphics.drawable.GradientDrawable().apply {
+                shape = android.graphics.drawable.GradientDrawable.RECTANGLE
+                cornerRadius = 18f * resources.displayMetrics.density
+                setColor(android.graphics.Color.argb(120, 28, 28, 34))
+            }
         }
     }
 }
