@@ -111,6 +111,8 @@ class WidgetGridLayout @JvmOverloads constructor(
 
     private var lastEmptyTouchX = 0f
     private var lastEmptyTouchY = 0f
+    private var emptyVerticalLocked = false
+    private val emptyTouchSlop = android.view.ViewConfiguration.get(context).scaledTouchSlop
 
     private val emptyGestureDetector = GestureDetector(context, object : GestureDetector.SimpleOnGestureListener() {
         private val swipeThreshold = 100
@@ -393,13 +395,32 @@ class WidgetGridLayout @JvmOverloads constructor(
                     emptyGestureActive = findWidgetAt(event.x, event.y) == null
                 }
                 if (emptyGestureActive) {
-                    if (event.actionMasked == MotionEvent.ACTION_DOWN) {
-                        lastEmptyTouchX = event.x
-                        lastEmptyTouchY = event.y
+                    when (event.actionMasked) {
+                        MotionEvent.ACTION_DOWN -> {
+                            lastEmptyTouchX = event.x
+                            lastEmptyTouchY = event.y
+                            emptyVerticalLocked = false
+                        }
+
+                        MotionEvent.ACTION_MOVE -> {
+                            if (!emptyVerticalLocked) {
+                                val dx = abs(event.x - lastEmptyTouchX)
+                                val dy = abs(event.y - lastEmptyTouchY)
+                                // Lock vertical swipes early so ViewPager2 doesn't glide sideways during swipe-up/down
+                                if (dy > emptyTouchSlop && dy > dx * 0.9f) {
+                                    emptyVerticalLocked = true
+                                    parent?.requestDisallowInterceptTouchEvent(true)
+                                }
+                            }
+                        }
                     }
                     val handled = emptyGestureDetector.onTouchEvent(event)
                     if (event.actionMasked == MotionEvent.ACTION_UP || event.actionMasked == MotionEvent.ACTION_CANCEL) {
                         emptyGestureActive = false
+                        if (emptyVerticalLocked) {
+                            emptyVerticalLocked = false
+                            parent?.requestDisallowInterceptTouchEvent(false)
+                        }
                     }
                     handled
                 } else {

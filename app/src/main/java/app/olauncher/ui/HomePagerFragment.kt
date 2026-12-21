@@ -85,6 +85,7 @@ class HomePagerFragment : BaseFragment() {
             offscreenPageLimit = 1
             isUserInputEnabled = isWidgetPagingAllowed()
             registerOnPageChangeCallback(pageChangeCallback)
+            reduceViewPagerSensitivity(this)
             attachEdgeSwipeRightDetector(this)
         }
 
@@ -261,6 +262,23 @@ class HomePagerFragment : BaseFragment() {
 
     private fun noAnimations(): Boolean =
         requireContext().isEinkDisplay() || requireContext().isSystemAnimationsDisabled()
+
+    /**
+     * Raises ViewPager2's internal horizontal touchSlop so slightly diagonal vertical swipes
+     * (opening the App Drawer or notification shade) don't steal focus and jiggle sideways.
+     */
+    private fun reduceViewPagerSensitivity(viewPager: ViewPager2, factor: Float = 2.4f) {
+        try {
+            val recyclerViewField = ViewPager2::class.java.getDeclaredField("mRecyclerView")
+            recyclerViewField.isAccessible = true
+            val recyclerView = recyclerViewField.get(viewPager) as? RecyclerView ?: return
+            val touchSlopField = RecyclerView::class.java.getDeclaredField("mTouchSlop")
+            touchSlopField.isAccessible = true
+            val slop = touchSlopField.get(recyclerView) as? Int ?: return
+            touchSlopField.set(recyclerView, (slop * factor).toInt())
+        } catch (_: Exception) {
+        }
+    }
 
     /**
      * On Page 0, ViewPager2 cannot scroll left-of-0, so detect right-flings on the

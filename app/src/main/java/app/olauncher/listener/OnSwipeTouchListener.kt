@@ -6,6 +6,7 @@ import android.view.GestureDetector.SimpleOnGestureListener
 import android.view.MotionEvent
 import android.view.View
 import android.view.View.OnTouchListener
+import android.view.ViewConfiguration
 import app.olauncher.data.Constants
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.GlobalScope
@@ -22,13 +23,42 @@ Source: https://www.tutorialspoint.com/how-to-handle-swipe-gestures-in-kotlin
 
 internal open class OnSwipeTouchListener(c: Context?) : OnTouchListener {
     private var longPressOn = false
+    private var downX = 0f
+    private var downY = 0f
+    private var verticalLocked = false
+    private val touchSlop = c?.let { ViewConfiguration.get(it).scaledTouchSlop } ?: 24
 
     //    private var doubleTapOn = false
     private val gestureDetector: GestureDetector
 
     override fun onTouch(view: View, motionEvent: MotionEvent): Boolean {
-        if (motionEvent.action == MotionEvent.ACTION_UP)
-            longPressOn = false
+        when (motionEvent.actionMasked) {
+            MotionEvent.ACTION_DOWN -> {
+                downX = motionEvent.x
+                downY = motionEvent.y
+                verticalLocked = false
+            }
+
+            MotionEvent.ACTION_MOVE -> {
+                if (!verticalLocked) {
+                    val dx = abs(motionEvent.x - downX)
+                    val dy = abs(motionEvent.y - downY)
+                    // Lock vertical swipes early so ViewPager2 doesn't glide sideways during swipe-up/down
+                    if (dy > touchSlop && dy > dx * 0.9f) {
+                        verticalLocked = true
+                        view.parent?.requestDisallowInterceptTouchEvent(true)
+                    }
+                }
+            }
+
+            MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
+                longPressOn = false
+                if (verticalLocked) {
+                    verticalLocked = false
+                    view.parent?.requestDisallowInterceptTouchEvent(false)
+                }
+            }
+        }
         return gestureDetector.onTouchEvent(motionEvent)
     }
 
