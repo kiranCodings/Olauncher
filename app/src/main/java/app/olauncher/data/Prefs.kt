@@ -17,6 +17,7 @@ class Prefs(context: Context) {
     private val FIRST_HIDE = "FIRST_HIDE"
     private val USER_STATE = "USER_STATE"
     private val LOCK_MODE = "LOCK_MODE"
+    private val LOCK_METHOD = "LOCK_METHOD"
     private val HOME_APPS_NUM = "HOME_APPS_NUM"
     private val AUTO_SHOW_KEYBOARD = "AUTO_SHOW_KEYBOARD"
     private val KEYBOARD_MESSAGE = "KEYBOARD_MESSAGE"
@@ -151,8 +152,19 @@ class Prefs(context: Context) {
         set(value) = prefs.edit { putString(USER_STATE, value).apply() }
 
     var lockModeOn: Boolean
-        get() = prefs.getBoolean(LOCK_MODE, false)
-        set(value) = prefs.edit { putBoolean(LOCK_MODE, value).apply() }
+        get() = lockMethod != Constants.LOCK_METHOD_OFF
+        set(value) {
+            prefs.edit { putBoolean(LOCK_MODE, value).apply() }
+            if (!value) lockMethod = Constants.LOCK_METHOD_OFF
+        }
+
+    var lockMethod: Int
+        get() = prefs.getInt(LOCK_METHOD, Constants.LOCK_METHOD_OFF)
+        set(value) = prefs.edit {
+            putInt(LOCK_METHOD, value)
+            putBoolean(LOCK_MODE, value != Constants.LOCK_METHOD_OFF)
+            apply()
+        }
 
     var autoShowKeyboard: Boolean
         get() = prefs.getBoolean(AUTO_SHOW_KEYBOARD, true)

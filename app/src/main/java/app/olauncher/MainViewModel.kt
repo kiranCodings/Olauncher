@@ -24,7 +24,6 @@ import app.olauncher.data.Constants
 import app.olauncher.data.Prefs
 import app.olauncher.data.WidgetItem
 import app.olauncher.helper.SingleLiveEvent
-import app.olauncher.helper.WallpaperWorker
 import app.olauncher.helper.formattedTimeSpent
 import app.olauncher.helper.getAppsList
 import app.olauncher.helper.getPrivateSpaceApps
@@ -84,6 +83,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     )
 
     val currentHomePage = MutableLiveData(0)
+    val isHomePagerScrolling = MutableLiveData(false)
     val goToHomePage = SingleLiveEvent<Unit?>()
     val triggerSwipeRightOnHome = SingleLiveEvent<Unit?>()
     val widgetPagerScrollEnabled = MutableLiveData(true)
@@ -569,23 +569,6 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     fun isOlauncherDefault() {
         isOlauncherDefault.value = isOlauncherDefault(appContext)
-    }
-
-    fun setWallpaperWorker() {
-        val constraints = Constraints.Builder()
-            .setRequiredNetworkType(NetworkType.CONNECTED)
-            .build()
-        val uploadWorkRequest = PeriodicWorkRequestBuilder<WallpaperWorker>(4, TimeUnit.HOURS)
-            .setBackoffCriteria(BackoffPolicy.LINEAR, 1, TimeUnit.HOURS)
-            .setConstraints(constraints)
-            .build()
-        WorkManager
-            .getInstance(appContext)
-            .enqueueUniquePeriodicWork(
-                Constants.WALLPAPER_WORKER_NAME,
-                ExistingPeriodicWorkPolicy.CANCEL_AND_REENQUEUE,
-                uploadWorkRequest
-            )
     }
 
     fun cancelWallpaperWorker() {

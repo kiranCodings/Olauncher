@@ -26,6 +26,7 @@ import app.olauncher.data.Constants
 import app.olauncher.data.Prefs
 import app.olauncher.data.WidgetItem
 import app.olauncher.databinding.FragmentWidgetPageBinding
+import app.olauncher.helper.TimeoutLockHelper
 import app.olauncher.helper.WidgetGridMath
 import app.olauncher.helper.createDialog
 import app.olauncher.helper.dpToPx
@@ -85,6 +86,9 @@ class WidgetPageFragment : BaseFragment() {
         viewModel.glassConfigChanged.observe(viewLifecycleOwner) {
             applyGlassStyling()
         }
+        viewModel.isHomePagerScrolling.observe(viewLifecycleOwner) { scrolling ->
+            if (scrolling) binding.widgetGrid.cancelPendingGestures()
+        }
 
         applyGlassStyling()
         loadWidgets()
@@ -117,6 +121,7 @@ class WidgetPageFragment : BaseFragment() {
     }
 
     override fun onPause() {
+        binding.widgetGrid.cancelPendingGestures()
         binding.widgetGrid.exitEditMode()
         super.onPause()
     }
@@ -227,6 +232,11 @@ class WidgetPageFragment : BaseFragment() {
     }
 
     private fun showEmptyAreaMenu(x: Float, y: Float) {
+        if (viewModel.currentHomePage.value != pageIndex) return
+        if (viewModel.isHomePagerScrolling.value == true) return
+        val pageLoc = IntArray(2)
+        binding.widgetPageRoot.getLocationOnScreen(pageLoc)
+        if (kotlin.math.abs(pageLoc[0]) > 4) return
         val items = buildList {
             add(GlassMenuItem(MENU_ADD_WIDGET, getString(R.string.add_widget)))
             add(GlassMenuItem(MENU_ADD_PAGE, getString(R.string.add_page)))
@@ -246,6 +256,11 @@ class WidgetPageFragment : BaseFragment() {
     }
 
     private fun showWidgetActionMenu(item: WidgetItem, widgetView: View) {
+        if (viewModel.currentHomePage.value != pageIndex) return
+        if (viewModel.isHomePagerScrolling.value == true) return
+        val pageLoc = IntArray(2)
+        binding.widgetPageRoot.getLocationOnScreen(pageLoc)
+        if (kotlin.math.abs(pageLoc[0]) > 4) return
         val mainActivity = activity as? MainActivity ?: return
         val info = mainActivity.appWidgetManager.getAppWidgetInfo(item.appWidgetId)
         val canResize = info != null && info.resizeMode != AppWidgetProviderInfo.RESIZE_NONE
@@ -405,19 +420,25 @@ class WidgetPageFragment : BaseFragment() {
     }
 
     private fun handleDoubleTapLock() {
-        if (!prefs.lockModeOn) return
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
-            binding.lock.performClick()
-        } else {
-            try {
-                deviceManager.lockNow()
-            } catch (_: SecurityException) {
-                requireContext().showToast(getString(R.string.please_turn_on_double_tap_to_unlock), Toast.LENGTH_LONG)
-                openSettings()
-            } catch (_: Exception) {
-                requireContext().showToast(getString(R.string.launcher_failed_to_lock_device), Toast.LENGTH_LONG)
-                prefs.lockModeOn = false
+        when (prefs.lockMethod) {
+            Constants.LOCK_METHOD_TIMEOUT -> {
+                if (!TimeoutLockHelper.lock(requireActivity())) {
+                    requireContext().showToast(getString(R.string.please_turn_on_double_tap_to_unlock), Toast.LENGTH_LONG)
+                    openSettings()
+                }
             }
+            Constants.LOCK_METHOD_DEVICE_ADMIN -> {
+                try {
+                    deviceManager.lockNow()
+                } catch (_: SecurityException) {
+                    requireContext().showToast(getString(R.string.please_turn_on_double_tap_to_unlock), Toast.LENGTH_LONG)
+                    openSettings()
+                } catch (_: Exception) {
+                    requireContext().showToast(getString(R.string.launcher_failed_to_lock_device), Toast.LENGTH_LONG)
+                    prefs.lockMethod = Constants.LOCK_METHOD_OFF
+                }
+            }
+            else -> return
         }
     }
 

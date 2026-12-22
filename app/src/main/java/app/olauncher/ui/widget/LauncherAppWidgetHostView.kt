@@ -28,6 +28,45 @@ class LauncherAppWidgetHostView(context: Context) : AppWidgetHostView(context) {
     private var hasPerformedLongPress = false
     private var longPressRunnable: Runnable? = null
 
+    override fun dispatchTouchEvent(ev: MotionEvent): Boolean {
+        if (!isEditMode) {
+            when (ev.actionMasked) {
+                MotionEvent.ACTION_DOWN -> {
+                    hasPerformedLongPress = false
+                    downX = ev.rawX
+                    downY = ev.rawY
+                    cancelLongPressCheck()
+                    val runnable = Runnable {
+                        if (!isAttachedToWindow || !isShown || !hasWindowFocus()) return@Runnable
+                        hasPerformedLongPress = true
+                        // Cancel child widget press so lifting the finger doesn't fire a click
+                        val now = SystemClock.uptimeMillis()
+                        val cancelEvent = MotionEvent.obtain(now, now, MotionEvent.ACTION_CANCEL, 0f, 0f, 0)
+                        super.dispatchTouchEvent(cancelEvent)
+                        cancelEvent.recycle()
+                        parent?.requestDisallowInterceptTouchEvent(true)
+                        onWidgetLongPress?.invoke(this)
+                    }
+                    longPressRunnable = runnable
+                    handler.postDelayed(runnable, longPressTimeout)
+                }
+
+                MotionEvent.ACTION_MOVE -> {
+                    if (abs(ev.rawX - downX) > touchSlop || abs(ev.rawY - downY) > touchSlop) {
+                        cancelLongPressCheck()
+                    }
+                }
+
+                MotionEvent.ACTION_POINTER_DOWN,
+                MotionEvent.ACTION_UP,
+                MotionEvent.ACTION_CANCEL -> {
+                    cancelLongPressCheck()
+                }
+            }
+        }
+        return super.dispatchTouchEvent(ev)
+    }
+
     override fun onInterceptTouchEvent(ev: MotionEvent): Boolean {
         if (isEditMode) return true
 
@@ -36,37 +75,6 @@ class LauncherAppWidgetHostView(context: Context) : AppWidgetHostView(context) {
                 hasPerformedLongPress = false
             }
             return true
-        }
-
-        when (ev.actionMasked) {
-            MotionEvent.ACTION_DOWN -> {
-                hasPerformedLongPress = false
-                downX = ev.rawX
-                downY = ev.rawY
-                cancelLongPressCheck()
-                val runnable = Runnable {
-                    hasPerformedLongPress = true
-                    // Cancel child widget press so lifting the finger doesn't fire a click
-                    val now = SystemClock.uptimeMillis()
-                    val cancelEvent = MotionEvent.obtain(now, now, MotionEvent.ACTION_CANCEL, 0f, 0f, 0)
-                    super.dispatchTouchEvent(cancelEvent)
-                    cancelEvent.recycle()
-                    parent?.requestDisallowInterceptTouchEvent(true)
-                    onWidgetLongPress?.invoke(this)
-                }
-                longPressRunnable = runnable
-                handler.postDelayed(runnable, longPressTimeout)
-            }
-
-            MotionEvent.ACTION_MOVE -> {
-                if (abs(ev.rawX - downX) > touchSlop || abs(ev.rawY - downY) > touchSlop) {
-                    cancelLongPressCheck()
-                }
-            }
-
-            MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
-                cancelLongPressCheck()
-            }
         }
         return false
     }
@@ -84,6 +92,11 @@ class LauncherAppWidgetHostView(context: Context) : AppWidgetHostView(context) {
     override fun onDetachedFromWindow() {
         cancelLongPressCheck()
         super.onDetachedFromWindow()
+    }
+
+    override fun onWindowFocusChanged(hasWindowFocus: Boolean) {
+        if (!hasWindowFocus) cancelLongPressCheck()
+        super.onWindowFocusChanged(hasWindowFocus)
     }
 
     override fun cancelLongPress() {

@@ -58,6 +58,7 @@ class HomePagerFragment : BaseFragment() {
 
         override fun onPageScrollStateChanged(state: Int) {
             super.onPageScrollStateChanged(state)
+            viewModel.isHomePagerScrolling.value = (state != ViewPager2.SCROLL_STATE_IDLE)
             if (state == ViewPager2.SCROLL_STATE_DRAGGING) {
                 showIndicatorTemporarily(autoHide = false)
             } else if (state == ViewPager2.SCROLL_STATE_IDLE) {

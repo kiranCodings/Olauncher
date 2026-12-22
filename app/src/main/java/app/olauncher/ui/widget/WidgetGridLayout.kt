@@ -266,6 +266,10 @@ class WidgetGridLayout @JvmOverloads constructor(
         invalidate()
     }
 
+    fun cancelPendingGestures() {
+        hostViews.values.forEach { it.cancelLongPress() }
+    }
+
     fun exitEditMode() {
         if (editMode == EditMode.NONE) return
         editMode = EditMode.NONE

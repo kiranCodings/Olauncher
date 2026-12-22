@@ -30,6 +30,13 @@
     <string name="set_as_default_launcher_first">Set Olauncher default first</string>
     <string name="app_text_color">Text color</string>
     <string name="double_tap_to_lock_screen">Double tap to lock</string>
+    <string name="lock_method_off">Off</string>
+    <string name="lock_method_timeout">Timeout (keeps fingerprint)</string>
+    <string name="lock_method_timeout_short">Timeout</string>
+    <string name="lock_method_device_admin">Device Admin (instant, PIN)</string>
+    <string name="lock_method_device_admin_short">Device Admin</string>
+    <string name="write_settings_permission_title">Modify system settings</string>
+    <string name="write_settings_permission_msg">To lock the screen without Accessibility while keeping fingerprint unlock, allow Modify system settings. The launcher briefly lowers the screen timeout and restores it immediately once the screen sleeps.</string>
     <string name="home_button_show_recents">Home button for recents</string>
     <string name="admin_permission_message">Olauncher promises to use the accessibility permission responsibly. Olauncher does not collect or share any data.</string>
     <string name="about">About</string>
