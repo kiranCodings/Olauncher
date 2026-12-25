@@ -207,6 +207,7 @@ class WidgetGridLayout @JvmOverloads constructor(
                 when (view) {
                     is GlassCalendarWidgetView -> view.release()
                     is GlassTimerWidgetView -> view.release()
+                    is GlassMusicWidgetView -> view.release()
                 }
                 removeView(view)
             }
@@ -228,6 +229,7 @@ class WidgetGridLayout @JvmOverloads constructor(
                     when (existingView) {
                         is GlassCalendarWidgetView -> existingView.applyGlassState()
                         is GlassTimerWidgetView -> existingView.applyGlassState()
+                        is GlassMusicWidgetView -> existingView.applyGlassState()
                     }
                 } else {
                     val builtInView = createBuiltInView?.invoke(item) ?: continue
@@ -285,6 +287,10 @@ class WidgetGridLayout @JvmOverloads constructor(
                     view.refreshData()
                 }
                 is GlassTimerWidgetView -> view.applyGlassState()
+                is GlassMusicWidgetView -> {
+                    view.applyGlassState()
+                    view.refreshMediaSession()
+                }
             }
         }
     }
@@ -343,6 +349,7 @@ class WidgetGridLayout @JvmOverloads constructor(
             when (view) {
                 is GlassCalendarWidgetView -> view.release()
                 is GlassTimerWidgetView -> view.release()
+                is GlassMusicWidgetView -> view.release()
             }
             removeView(view)
         }

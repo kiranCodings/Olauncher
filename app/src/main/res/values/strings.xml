@@ -50,6 +50,10 @@
     <string name="timer_ends_format">Ends %1$s</string>
     <string name="timer_slide_hint">Slide to set</string>
     <string name="timer_minutes_unit">min</string>
+    <string name="glass_music">Music player</string>
+    <string name="media_access_needed">Allow media access to control music</string>
+    <string name="allow_media_access">Allow access</string>
+    <string name="nothing_playing">Nothing playing</string>
     <string name="home_button_show_recents">Home button for recents</string>
     <string name="admin_permission_message">Olauncher promises to use the accessibility permission responsibly. Olauncher does not collect or share any data.</string>
     <string name="about">About</string>

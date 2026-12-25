@@ -41,6 +41,7 @@ import app.olauncher.ui.glass.isLiquidGlassEnabled
 import android.Manifest
 import androidx.activity.result.contract.ActivityResultContracts
 import app.olauncher.ui.widget.GlassCalendarWidgetView
+import app.olauncher.ui.widget.GlassMusicWidgetView
 import app.olauncher.ui.widget.GlassTimerWidgetView
 import app.olauncher.ui.widget.LauncherAppWidgetHostView
 import app.olauncher.ui.widget.WidgetGridLayout
@@ -247,13 +248,16 @@ class WidgetPageFragment : BaseFragment() {
             },
             infoLookup = { id -> manager.getAppWidgetInfo(id) },
             createBuiltInView = { item ->
-                if (item.builtInType == Constants.WIDGET_TYPE_GLASS_TIMER) {
-                    GlassTimerWidgetView(
+                when (item.builtInType) {
+                    Constants.WIDGET_TYPE_GLASS_TIMER -> GlassTimerWidgetView(
                         context = requireContext(),
                         widgetId = item.appWidgetId,
                     )
-                } else {
-                    GlassCalendarWidgetView(
+                    Constants.WIDGET_TYPE_GLASS_MUSIC -> GlassMusicWidgetView(
+                        context = requireContext(),
+                        widgetId = item.appWidgetId,
+                    )
+                    else -> GlassCalendarWidgetView(
                         context = requireContext(),
                         widgetId = item.appWidgetId,
                         widgetType = item.builtInType.orEmpty(),

@@ -120,6 +120,15 @@ object WidgetPickerDialog {
                     info = null,
                     builtInType = Constants.WIDGET_TYPE_GLASS_TIMER,
                 ),
+                Row.Entry(
+                    appName = section,
+                    label = context.getString(R.string.glass_music),
+                    colSpan = cols.coerceAtMost(4),
+                    rowSpan = rows.coerceAtMost(2),
+                    preview = createGlassPreviewDrawable(context, isMonth = false, isMusic = true),
+                    info = null,
+                    builtInType = Constants.WIDGET_TYPE_GLASS_MUSIC,
+                ),
             )
         }
 
@@ -313,12 +322,18 @@ object WidgetPickerDialog {
         override fun getItemCount(): Int = rows.size
     }
 
-    private fun createGlassPreviewDrawable(context: Context, isMonth: Boolean, isTimer: Boolean = false): Drawable {
+    private fun createGlassPreviewDrawable(
+        context: Context,
+        isMonth: Boolean,
+        isTimer: Boolean = false,
+        isMusic: Boolean = false,
+    ): Drawable {
         val density = context.resources.displayMetrics.density
         val shape = android.graphics.drawable.GradientDrawable().apply {
             this.shape = android.graphics.drawable.GradientDrawable.RECTANGLE
             cornerRadius = 10f * density
             colors = when {
+                isMusic -> intArrayOf(android.graphics.Color.argb(195, 168, 85, 247), android.graphics.Color.argb(150, 59, 130, 246))
                 isTimer -> intArrayOf(android.graphics.Color.argb(190, 255, 79, 123), android.graphics.Color.argb(145, 255, 148, 86))
                 isMonth -> intArrayOf(android.graphics.Color.argb(180, 96, 148, 255), android.graphics.Color.argb(140, 142, 86, 255))
                 else -> intArrayOf(android.graphics.Color.argb(180, 62, 198, 168), android.graphics.Color.argb(140, 72, 134, 245))
