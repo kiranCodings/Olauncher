@@ -38,6 +38,9 @@ import app.olauncher.ui.glass.GlassMenuItem
 import app.olauncher.ui.glass.GlassPopupMenu
 import app.olauncher.ui.glass.LiquidGlassTokens
 import app.olauncher.ui.glass.isLiquidGlassEnabled
+import android.Manifest
+import androidx.activity.result.contract.ActivityResultContracts
+import app.olauncher.ui.widget.GlassCalendarWidgetView
 import app.olauncher.ui.widget.LauncherAppWidgetHostView
 import app.olauncher.ui.widget.WidgetGridLayout
 import app.olauncher.ui.widget.WidgetPickerDialog
@@ -52,6 +55,14 @@ class WidgetPageFragment : BaseFragment() {
     private val binding get() = _binding!!
 
     private var pageIndex: Int = 1
+
+    private val requestCalendarPermissionLauncher = registerForActivityResult(
+        ActivityResultContracts.RequestPermission()
+    ) { granted ->
+        if (granted) {
+            binding.widgetGrid.refreshBuiltInWidgets()
+        }
+    }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -85,6 +96,7 @@ class WidgetPageFragment : BaseFragment() {
         }
         viewModel.glassConfigChanged.observe(viewLifecycleOwner) {
             applyGlassStyling()
+            binding.widgetGrid.refreshBuiltInWidgets()
         }
         viewModel.isHomePagerScrolling.observe(viewLifecycleOwner) { scrolling ->
             if (scrolling) binding.widgetGrid.cancelPendingGestures()
@@ -114,6 +126,7 @@ class WidgetPageFragment : BaseFragment() {
 
     override fun onResume() {
         super.onResume()
+        binding.widgetGrid.refreshBuiltInWidgets()
         if ((viewModel.currentHomePage.value ?: 0) == pageIndex) {
             if (prefs.showStatusBar) requireActivity().window.showStatusBar()
             else requireActivity().window.hideStatusBar()
@@ -168,6 +181,10 @@ class WidgetPageFragment : BaseFragment() {
         val stored = prefs.getWidgetsForPage(pageIndex)
         val validItems = mutableListOf<WidgetItem>()
         for (item in stored) {
+            if (item.isBuiltIn) {
+                validItems.add(item)
+                continue
+            }
             val info = manager.getAppWidgetInfo(item.appWidgetId)
             if (info == null) {
                 prefs.removeWidgetItem(item.appWidgetId)
@@ -187,6 +204,7 @@ class WidgetPageFragment : BaseFragment() {
             val (cellWDp, cellHDp) = binding.widgetGrid.getCellSizeDp()
             val density = resources.displayMetrics.density.coerceAtLeast(1f)
             validItems.map { item ->
+                if (item.isBuiltIn) return@map item
                 val info = manager.getAppWidgetInfo(item.appWidgetId) ?: return@map item
                 val minWDp = (info.minWidth / density).toInt()
                 val minHDp = (info.minHeight / density).toInt()
@@ -226,7 +244,17 @@ class WidgetPageFragment : BaseFragment() {
             createHostView = { item, info ->
                 host.createView(mainActivity.applicationContext, item.appWidgetId, info) as LauncherAppWidgetHostView
             },
-            infoLookup = { id -> manager.getAppWidgetInfo(id) }
+            infoLookup = { id -> manager.getAppWidgetInfo(id) },
+            createBuiltInView = { item ->
+                GlassCalendarWidgetView(
+                    context = requireContext(),
+                    widgetId = item.appWidgetId,
+                    widgetType = item.builtInType.orEmpty(),
+                    onRequestCalendarPermission = {
+                        requestCalendarPermissionLauncher.launch(Manifest.permission.READ_CALENDAR)
+                    },
+                )
+            }
         )
         binding.emptyHintGlass.isVisible = reflowed.isEmpty()
     }
@@ -262,8 +290,8 @@ class WidgetPageFragment : BaseFragment() {
         binding.widgetPageRoot.getLocationOnScreen(pageLoc)
         if (kotlin.math.abs(pageLoc[0]) > 4) return
         val mainActivity = activity as? MainActivity ?: return
-        val info = mainActivity.appWidgetManager.getAppWidgetInfo(item.appWidgetId)
-        val canResize = info != null && info.resizeMode != AppWidgetProviderInfo.RESIZE_NONE
+        val info = if (item.isBuiltIn) null else mainActivity.appWidgetManager.getAppWidgetInfo(item.appWidgetId)
+        val canResize = item.isBuiltIn || (info != null && info.resizeMode != AppWidgetProviderInfo.RESIZE_NONE)
 
         val anchorX = if (widgetView.x + widgetView.width / 2f < binding.widgetPageRoot.width / 2f) {
             widgetView.x + 12.dpToPx()
@@ -272,6 +300,9 @@ class WidgetPageFragment : BaseFragment() {
         }
         val anchorY = widgetView.y + widgetView.height / 2f
         val items = buildList {
+            if (item.isBuiltIn) {
+                add(GlassMenuItem(MENU_CALENDARS, getString(R.string.calendars)))
+            }
             add(GlassMenuItem(MENU_MOVE_WIDGET, getString(R.string.move_widget)))
             if (canResize) {
                 add(GlassMenuItem(MENU_RESIZE_WIDGET, getString(R.string.resize_widget)))
@@ -280,6 +311,11 @@ class WidgetPageFragment : BaseFragment() {
         }
         showGlassMenu(anchorX, anchorY, items) { id ->
             when (id) {
+                MENU_CALENDARS -> {
+                    app.olauncher.helper.CalendarRepository.showCalendarFilterDialog(requireContext()) {
+                        binding.widgetGrid.refreshBuiltInWidgets()
+                    }
+                }
                 MENU_MOVE_WIDGET -> binding.widgetGrid.enterMoveMode(item.appWidgetId)
                 MENU_RESIZE_WIDGET -> binding.widgetGrid.enterResizeMode(item.appWidgetId)
                 MENU_REMOVE_WIDGET -> removeWidget(item.appWidgetId)
@@ -324,6 +360,30 @@ class WidgetPageFragment : BaseFragment() {
             cellHeightDp = cellHDp,
             cols = cols,
             rows = rows,
+            onBuiltInWidgetSelected = { builtInType, colSpan, rowSpan ->
+                val slot = WidgetGridMath.findFirstAvailableSlot(
+                    items = prefs.getWidgetsForPage(pageIndex),
+                    colSpan = colSpan,
+                    rowSpan = rowSpan,
+                    cols = cols,
+                    rows = rows
+                )
+                if (slot == null) {
+                    requireContext().showToast(R.string.no_space_on_page)
+                    return@show
+                }
+                val newItem = WidgetItem(
+                    appWidgetId = prefs.nextBuiltInWidgetId(),
+                    pageIndex = pageIndex,
+                    col = slot.first,
+                    row = slot.second,
+                    colSpan = colSpan,
+                    rowSpan = rowSpan,
+                    builtInType = builtInType,
+                )
+                prefs.upsertWidgetItem(newItem)
+                loadWidgets()
+            },
             onWidgetSelected = { providerInfo, colSpan, rowSpan ->
                 val slot = WidgetGridMath.findFirstAvailableSlot(
                     items = prefs.getWidgetsForPage(pageIndex),
@@ -351,11 +411,14 @@ class WidgetPageFragment : BaseFragment() {
 
     private fun removeWidget(appWidgetId: Int) {
         val mainActivity = activity as? MainActivity ?: return
+        val isBuiltIn = prefs.getWidgetItems().find { it.appWidgetId == appWidgetId }?.isBuiltIn == true
         prefs.removeWidgetItem(appWidgetId)
         binding.widgetGrid.removeWidgetView(appWidgetId)
-        try {
-            mainActivity.appWidgetHost.deleteAppWidgetId(appWidgetId)
-        } catch (_: Exception) {
+        if (!isBuiltIn) {
+            try {
+                mainActivity.appWidgetHost.deleteAppWidgetId(appWidgetId)
+            } catch (_: Exception) {
+            }
         }
         binding.emptyHintGlass.isVisible = binding.widgetGrid.getCurrentItems().isEmpty()
     }
@@ -385,6 +448,7 @@ class WidgetPageFragment : BaseFragment() {
         val mainActivity = activity as? MainActivity ?: return
         val deletedIds = prefs.removePageAndShiftWidgets(pageIndex)
         for (id in deletedIds) {
+            if (id < 0) continue
             try {
                 mainActivity.appWidgetHost.deleteAppWidgetId(id)
             } catch (_: Exception) {
@@ -457,6 +521,7 @@ class WidgetPageFragment : BaseFragment() {
         private const val MENU_MOVE_WIDGET = 10
         private const val MENU_RESIZE_WIDGET = 11
         private const val MENU_REMOVE_WIDGET = 12
+        private const val MENU_CALENDARS = 13
 
         fun newInstance(pageIndex: Int): WidgetPageFragment = WidgetPageFragment().apply {
             arguments = bundleOf(ARG_PAGE_INDEX to pageIndex)

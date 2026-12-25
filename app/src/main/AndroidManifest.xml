@@ -22,6 +22,8 @@
     <uses-permission android:name="android.permission.INTERNET" />
     <!--Used only for opening alarm app-->
     <uses-permission android:name="com.android.alarm.permission.SET_ALARM" />
+    <!--Used for built-in Liquid Glass Calendar widgets-->
+    <uses-permission android:name="android.permission.READ_CALENDAR" />
     <!--Used for Private Space support on Android 15+-->
     <uses-permission android:name="android.permission.ACCESS_HIDDEN_PROFILES" />
 

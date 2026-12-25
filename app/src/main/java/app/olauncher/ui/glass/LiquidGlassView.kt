@@ -82,6 +82,16 @@ open class LiquidGlassView @JvmOverloads constructor(
     /** If true, also samples [backdropSourceRef] views on top of the wallpaper. */
     var sampleForegroundViews: Boolean = true
 
+    /** If true, uses Apple-style G2 continuous squircle corners (API 33+ GPU outline path + rim). */
+    var continuousCorners: Boolean = false
+        set(value) {
+            if (field == value) return
+            field = value
+            rebuildSquirclePaths(width, height)
+            invalidateOutline()
+            invalidate()
+        }
+
     /** Optional tint override; null uses Liquid Glass adaptive size-aware translucent tint. */
     var customTintColor: Int? = null
         set(value) {
@@ -94,6 +104,8 @@ open class LiquidGlassView @JvmOverloads constructor(
     private val density = resources.displayMetrics.density
     private val rect = RectF()
     private val rimRect = RectF()
+    private val squirclePath = android.graphics.Path()
+    private val rimSquirclePath = android.graphics.Path()
 
     private val tintPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.FILL }
     private val edgePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE }
@@ -114,7 +126,11 @@ open class LiquidGlassView @JvmOverloads constructor(
         outlineProvider = object : ViewOutlineProvider() {
             override fun getOutline(view: View, outline: Outline) {
                 if (view.width > 0 && view.height > 0) {
-                    outline.setRoundRect(0, 0, view.width, view.height, effectiveRadiusPx())
+                    if (continuousCorners && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU && !squirclePath.isEmpty) {
+                        outline.setPath(squirclePath)
+                    } else {
+                        outline.setRoundRect(0, 0, view.width, view.height, effectiveRadiusPx())
+                    }
                 }
             }
         }
@@ -163,7 +179,64 @@ open class LiquidGlassView @JvmOverloads constructor(
         rimRect.set(half, half, w - half, h - half)
         rimPaint.strokeWidth = rimWidthPx
         edgePaint.strokeWidth = (1f * density).coerceAtLeast(1f)
+        rebuildSquirclePaths(w, h)
         invalidateEffects()
+    }
+
+    private fun rebuildSquirclePaths(w: Int, h: Int) {
+        squirclePath.reset()
+        rimSquirclePath.reset()
+        if (!continuousCorners || w <= 0 || h <= 0) return
+        val r = effectiveRadiusPx()
+        buildContinuousRoundedRect(squirclePath, 0f, 0f, w.toFloat(), h.toFloat(), r)
+        val rimWidthPx = (LiquidGlassTokens.RIM_WIDTH_DP * density).coerceAtLeast(1f)
+        val half = rimWidthPx / 2f
+        buildContinuousRoundedRect(rimSquirclePath, half, half, w - half, h - half, (r - half).coerceAtLeast(0f))
+    }
+
+    /**
+     * Constructs an Apple/Figma-style G2-continuous rounded rectangle (corner smoothing = 0.6)
+     * using cubic Bezier transitions so curvature ramps smoothly out of each straight edge.
+     */
+    private fun buildContinuousRoundedRect(
+        path: android.graphics.Path,
+        left: Float,
+        top: Float,
+        right: Float,
+        bottom: Float,
+        radius: Float,
+        smoothness: Float = 0.6f,
+    ) {
+        val width = (right - left).coerceAtLeast(0f)
+        val height = (bottom - top).coerceAtLeast(0f)
+        val r = radius.coerceAtMost(min(width, height) / 2f)
+        if (r <= 0f) {
+            path.addRect(left, top, right, bottom, android.graphics.Path.Direction.CW)
+            return
+        }
+        // Extend curve start along straight edge (p) capped at half-side, with G2 cubic handles
+        val p = (r * (1f + smoothness)).coerceAtMost(min(width, height) / 2f)
+        val k1 = r * 0.447715f // standard circle kappa * r
+        val lead = (p - r) * 0.62f
+
+        path.moveTo(left + p, top)
+        // Top straight -> Top-Right corner
+        path.lineTo(right - p, top)
+        path.cubicTo(right - r - lead, top, right - k1, top, right - r * 0.2929f, top + r * 0.2929f)
+        path.cubicTo(right, top + k1, right, top + r + lead, right, top + p)
+        // Right straight -> Bottom-Right corner
+        path.lineTo(right, bottom - p)
+        path.cubicTo(right, bottom - r - lead, right, bottom - k1, right - r * 0.2929f, bottom - r * 0.2929f)
+        path.cubicTo(right - k1, bottom, right - r - lead, bottom, right - p, bottom)
+        // Bottom straight -> Bottom-Left corner
+        path.lineTo(left + p, bottom)
+        path.cubicTo(left + r + lead, bottom, left + k1, bottom, left + r * 0.2929f, bottom - r * 0.2929f)
+        path.cubicTo(left, bottom - k1, left, bottom - r - lead, left, bottom - p)
+        // Left straight -> Top-Left corner
+        path.lineTo(left, top + p)
+        path.cubicTo(left, top + r + lead, left, top + k1, left + r * 0.2929f, top + r * 0.2929f)
+        path.cubicTo(left + k1, top, left + r + lead, top, left + p, top)
+        path.close()
     }
 
     override fun dispatchDraw(canvas: Canvas) {
@@ -187,7 +260,11 @@ open class LiquidGlassView @JvmOverloads constructor(
 
         // 2. Neutral translucent glass body tint (exact Liquid Glass ImmersiveGlass.kt — zero milky sheen)
         tintPaint.color = customTintColor ?: LiquidGlassTokens.tintForDepth(isDark, minDp)
-        canvas.drawRoundRect(rect, r, r, tintPaint)
+        if (continuousCorners && !squirclePath.isEmpty) {
+            canvas.drawPath(squirclePath, tintPaint)
+        } else {
+            canvas.drawRoundRect(rect, r, r, tintPaint)
+        }
 
         // 3. Children draw inside the GPU-anti-aliased rounded glass surface
         super.dispatchDraw(canvas)
@@ -336,7 +413,11 @@ open class LiquidGlassView @JvmOverloads constructor(
             rimPaint.shader = rimShader
             rimPaint.alpha = (0.5f * LiquidGlassTokens.RIM_ALPHA * 255f).toInt()
             rimPaint.blendMode = BlendMode.PLUS
-            canvas.drawRoundRect(rimRect, radiusPx, radiusPx, rimPaint)
+            if (continuousCorners && !rimSquirclePath.isEmpty) {
+                canvas.drawPath(rimSquirclePath, rimPaint)
+            } else {
+                canvas.drawRoundRect(rimRect, radiusPx, radiusPx, rimPaint)
+            }
             return
         }
 
@@ -350,7 +431,11 @@ open class LiquidGlassView @JvmOverloads constructor(
             floatArrayOf(0f, 0.5f, 1f),
             Shader.TileMode.CLAMP
         )
-        canvas.drawRoundRect(rimRect, radiusPx, radiusPx, edgePaint)
+        if (continuousCorners && !rimSquirclePath.isEmpty) {
+            canvas.drawPath(rimSquirclePath, edgePaint)
+        } else {
+            canvas.drawRoundRect(rimRect, radiusPx, radiusPx, edgePaint)
+        }
     }
 
     private fun isDescendantOf(ancestor: View): Boolean {

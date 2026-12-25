@@ -228,12 +228,12 @@ class MainActivity : AppCompatActivity() {
             appWidgetHost.stopListening()
         } catch (_: Exception) {
         }
-        backToHomeScreen()
+        backToHomeScreen(resetPage = false)
         super.onStop()
     }
 
     override fun onUserLeaveHint() {
-        backToHomeScreen()
+        backToHomeScreen(resetPage = false)
         super.onUserLeaveHint()
     }
 
@@ -388,12 +388,12 @@ class MainActivity : AppCompatActivity() {
         requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
     }
 
-    private fun backToHomeScreen() {
+    private fun backToHomeScreen(resetPage: Boolean = true) {
         if (viewModel.isPrivateSpaceToggling || viewModel.pendingWidgetAdd != null) return
         messageDialog?.dismiss()
         if (navController.currentDestination?.id != R.id.mainFragment)
             navController.popBackStack(R.id.mainFragment, false)
-        viewModel.goToHomePage.call()
+        if (resetPage) viewModel.goToHomePage.call()
     }
 
     private fun setPlainWallpaper() {

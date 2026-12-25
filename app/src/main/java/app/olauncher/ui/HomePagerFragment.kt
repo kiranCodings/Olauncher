@@ -49,6 +49,12 @@ class HomePagerFragment : BaseFragment() {
     private val pageIds = mutableListOf<Long>()
 
     private val pageChangeCallback = object : ViewPager2.OnPageChangeCallback() {
+        override fun onPageScrolled(position: Int, positionOffset: Float, positionOffsetPixels: Int) {
+            super.onPageScrolled(position, positionOffset, positionOffsetPixels)
+            // Keep Liquid Glass widgets aligned pixel-for-pixel with the live wallpaper while swiping pages
+            invalidateGlassChildren(binding.homeViewPager)
+        }
+
         override fun onPageSelected(position: Int) {
             super.onPageSelected(position)
             viewModel.currentHomePage.value = position
@@ -62,7 +68,20 @@ class HomePagerFragment : BaseFragment() {
             if (state == ViewPager2.SCROLL_STATE_DRAGGING) {
                 showIndicatorTemporarily(autoHide = false)
             } else if (state == ViewPager2.SCROLL_STATE_IDLE) {
+                invalidateGlassChildren(binding.homeViewPager)
                 showIndicatorTemporarily(autoHide = true)
+            }
+        }
+    }
+
+    private fun invalidateGlassChildren(view: View) {
+        if (view is app.olauncher.ui.glass.LiquidGlassView) {
+            view.invalidate()
+            return
+        }
+        if (view is android.view.ViewGroup) {
+            for (i in 0 until view.childCount) {
+                invalidateGlassChildren(view.getChildAt(i))
             }
         }
     }

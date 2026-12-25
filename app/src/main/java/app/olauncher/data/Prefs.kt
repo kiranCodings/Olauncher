@@ -693,9 +693,19 @@ class Prefs(context: Context) {
         get() = prefs.getBoolean(LIQUID_GLASS_ENABLED, true)
         set(value) = prefs.edit { putBoolean(LIQUID_GLASS_ENABLED, value) }
 
+    // Empty set means show all visible calendars; non-empty restricts Glass Calendar widgets to chosen IDs
+    var selectedCalendarIds: Set<String>
+        get() = prefs.getStringSet("SELECTED_CALENDAR_IDS", emptySet())?.toSet() ?: emptySet()
+        set(value) = prefs.edit { putStringSet("SELECTED_CALENDAR_IDS", value) }
+
     private var widgetItemsJson: String
         get() = prefs.getString(WIDGET_ITEMS_JSON, "[]") ?: "[]"
         set(value) = prefs.edit { putString(WIDGET_ITEMS_JSON, value) }
+
+    fun nextBuiltInWidgetId(): Int {
+        val minExisting = getWidgetItems().minOfOrNull { it.appWidgetId } ?: -99
+        return minOf(-100, minExisting - 1)
+    }
 
     fun getWidgetItems(): List<WidgetItem> {
         val maxCols = widgetGridColumns
@@ -707,7 +717,9 @@ class Prefs(context: Context) {
                     val obj = array.optJSONObject(i) ?: continue
                     val id = obj.optInt("id", -1)
                     val page = obj.optInt("page", -1)
-                    if (id < 0 || page < 0) continue
+                    val builtInType = obj.optString("type", "").takeIf { it.isNotBlank() }
+                    if (page < 0) continue
+                    if (builtInType == null && id < 0) continue
                     add(
                         WidgetItem(
                             appWidgetId = id,
@@ -716,6 +728,7 @@ class Prefs(context: Context) {
                             row = obj.optInt("row", 0).coerceAtLeast(0),
                             colSpan = obj.optInt("colSpan", 1).coerceIn(1, maxCols),
                             rowSpan = obj.optInt("rowSpan", 1).coerceIn(1, maxRows),
+                            builtInType = builtInType,
                         )
                     )
                 }
@@ -735,6 +748,9 @@ class Prefs(context: Context) {
                 put("row", item.row)
                 put("colSpan", item.colSpan)
                 put("rowSpan", item.rowSpan)
+                if (!item.builtInType.isNullOrBlank()) {
+                    put("type", item.builtInType)
+                }
             }
             array.put(obj)
         }

@@ -67,15 +67,17 @@ class WidgetGridLayout @JvmOverloads constructor(
             }
         }
     var handleEmptyGestures: Boolean = true
-    // AppWidgetHostView supplies Android's standard widget padding; keep grid margin at 0 to avoid double-padding
+    // AppWidgetHostView supplies Android's standard widget padding; keep grid margin at 0 to avoid double-padding.
+    // Built-in Liquid Glass widgets have no system padding wrapper, so inset them by 5dp (10dp gap between neighbors).
     private val widgetPaddingPx = 0
+    private val builtInWidgetGapPx = 5.dpToPx()
     private val handleRadiusPx = 9.dpToPx().toFloat()
     private val handleHitRadiusPx = 24.dpToPx().toFloat()
     private val cellCornerRadiusPx = 8.dpToPx().toFloat()
     private val density = resources.displayMetrics.density
 
     private val items = mutableListOf<WidgetItem>()
-    private val hostViews = mutableMapOf<Int, LauncherAppWidgetHostView>()
+    private val hostViews = mutableMapOf<Int, View>()
     private val providerInfos = mutableMapOf<Int, AppWidgetProviderInfo>()
 
     private var cellWidthPx = 0f
@@ -192,6 +194,7 @@ class WidgetGridLayout @JvmOverloads constructor(
         newItems: List<WidgetItem>,
         createHostView: (WidgetItem, AppWidgetProviderInfo) -> LauncherAppWidgetHostView,
         infoLookup: (Int) -> AppWidgetProviderInfo?,
+        createBuiltInView: ((WidgetItem) -> View)? = null,
     ) {
         exitEditMode()
         val incomingIds = newItems.mapTo(hashSetOf()) { it.appWidgetId }
@@ -200,7 +203,10 @@ class WidgetGridLayout @JvmOverloads constructor(
         // 1. Remove only widgets that are no longer on this page
         val removedIds = hostViews.keys.filter { it !in incomingIds }
         for (id in removedIds) {
-            hostViews.remove(id)?.let { removeView(it) }
+            hostViews.remove(id)?.let { view ->
+                if (view is GlassCalendarWidgetView) view.release()
+                removeView(view)
+            }
             providerInfos.remove(id)
         }
 
@@ -208,8 +214,35 @@ class WidgetGridLayout @JvmOverloads constructor(
         items.clear()
         var layoutChanged = removedIds.isNotEmpty()
         for (item in newItems) {
-            val info = infoLookup(item.appWidgetId) ?: continue
             val existingView = hostViews[item.appWidgetId]
+            if (item.isBuiltIn) {
+                if (existingView != null) {
+                    items.add(item)
+                    if (prevById[item.appWidgetId] != item) {
+                        existingView.layoutParams = buildLayoutParams(item)
+                        layoutChanged = true
+                    }
+                    if (existingView is GlassCalendarWidgetView) {
+                        existingView.applyGlassState()
+                    }
+                } else {
+                    val builtInView = createBuiltInView?.invoke(item) ?: continue
+                    (builtInView as? WidgetHostView)?.onWidgetLongPress = { view ->
+                        val wId = (view as? WidgetHostView)?.widgetId ?: item.appWidgetId
+                        val current = items.find { it.appWidgetId == wId }
+                        if (current != null && editMode == EditMode.NONE) {
+                            onWidgetLongPress?.invoke(current, view)
+                        }
+                    }
+                    items.add(item)
+                    hostViews[item.appWidgetId] = builtInView
+                    addView(builtInView, buildLayoutParams(item))
+                    layoutChanged = true
+                }
+                continue
+            }
+
+            val info = infoLookup(item.appWidgetId) ?: continue
             if (existingView != null) {
                 items.add(item)
                 providerInfos[item.appWidgetId] = info
@@ -222,7 +255,7 @@ class WidgetGridLayout @JvmOverloads constructor(
             } else {
                 val hostView = createHostView(item, info)
                 hostView.onWidgetLongPress = { view ->
-                    val current = items.find { it.appWidgetId == view.appWidgetId }
+                    val current = items.find { it.appWidgetId == hostView.widgetId }
                     if (current != null && editMode == EditMode.NONE) {
                         onWidgetLongPress?.invoke(current, view)
                     }
@@ -240,6 +273,15 @@ class WidgetGridLayout @JvmOverloads constructor(
         }
     }
 
+    fun refreshBuiltInWidgets() {
+        hostViews.values.forEach { view ->
+            if (view is GlassCalendarWidgetView) {
+                view.applyGlassState()
+                view.refreshData()
+            }
+        }
+    }
+
     fun enterMoveMode(appWidgetId: Int) {
         if (!hostViews.containsKey(appWidgetId)) return
         refreshThemeColors()
@@ -248,7 +290,7 @@ class WidgetGridLayout @JvmOverloads constructor(
         activeEdge = ResizeEdge.NONE
         previewItem = items.find { it.appWidgetId == appWidgetId }
         previewValid = true
-        hostViews.values.forEach { it.isEditMode = true }
+        hostViews.values.forEach { (it as? WidgetHostView)?.isEditMode = true }
         onEditModeChanged?.invoke(editMode)
         invalidate()
     }
@@ -261,13 +303,13 @@ class WidgetGridLayout @JvmOverloads constructor(
         activeEdge = ResizeEdge.NONE
         previewItem = items.find { it.appWidgetId == appWidgetId }
         previewValid = true
-        hostViews.values.forEach { it.isEditMode = true }
+        hostViews.values.forEach { (it as? WidgetHostView)?.isEditMode = true }
         onEditModeChanged?.invoke(editMode)
         invalidate()
     }
 
     fun cancelPendingGestures() {
-        hostViews.values.forEach { it.cancelLongPress() }
+        hostViews.values.forEach { (it as? WidgetHostView)?.cancelLongPress() }
     }
 
     fun exitEditMode() {
@@ -280,7 +322,7 @@ class WidgetGridLayout @JvmOverloads constructor(
         previewItem = null
         previewValid = true
         hostViews.values.forEach {
-            it.isEditMode = false
+            (it as? WidgetHostView)?.isEditMode = false
             it.translationX = 0f
             it.translationY = 0f
         }
@@ -290,7 +332,10 @@ class WidgetGridLayout @JvmOverloads constructor(
 
     fun removeWidgetView(appWidgetId: Int) {
         if (activeWidgetId == appWidgetId) exitEditMode()
-        hostViews.remove(appWidgetId)?.let { removeView(it) }
+        hostViews.remove(appWidgetId)?.let { view ->
+            if (view is GlassCalendarWidgetView) view.release()
+            removeView(view)
+        }
         providerInfos.remove(appWidgetId)
         items.removeAll { it.appWidgetId == appWidgetId }
         invalidate()
@@ -334,6 +379,7 @@ class WidgetGridLayout @JvmOverloads constructor(
             val params = buildLayoutParams(item)
             view.layoutParams = params
             updateWidgetSizeOptions(view, item)
+            if (view is GlassCalendarWidgetView) view.post { view.invalidate() }
         }
     }
 
@@ -343,17 +389,19 @@ class WidgetGridLayout @JvmOverloads constructor(
         if (cw <= 0f || ch <= 0f) {
             return LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT)
         }
-        val left = (item.col * cw).roundToInt() + widgetPaddingPx
-        val top = (item.row * ch).roundToInt() + widgetPaddingPx
-        val w = (item.colSpan * cw).roundToInt() - widgetPaddingPx * 2
-        val h = (item.rowSpan * ch).roundToInt() - widgetPaddingPx * 2
+        val pad = if (item.isBuiltIn) builtInWidgetGapPx else widgetPaddingPx
+        val left = (item.col * cw).roundToInt() + pad
+        val top = (item.row * ch).roundToInt() + pad
+        val w = (item.colSpan * cw).roundToInt() - pad * 2
+        val h = (item.rowSpan * ch).roundToInt() - pad * 2
         return LayoutParams(w.coerceAtLeast(1), h.coerceAtLeast(1)).apply {
             leftMargin = left
             topMargin = top
         }
     }
 
-    private fun updateWidgetSizeOptions(view: LauncherAppWidgetHostView, item: WidgetItem) {
+    private fun updateWidgetSizeOptions(view: View, item: WidgetItem) {
+        if (view !is LauncherAppWidgetHostView) return
         val cellWDp = cellWidthPx / density
         val cellHDp = cellHeightPx / density
         val padDp = widgetPaddingPx / density
@@ -463,6 +511,7 @@ class WidgetGridLayout @JvmOverloads constructor(
                 dragOffsetY = event.y - dragStartY
                 view.translationX = dragOffsetX
                 view.translationY = dragOffsetY
+                if (view is GlassCalendarWidgetView) view.invalidate()
 
                 val targetCol = (item.col + dragOffsetX / cellWidthPx).roundToInt()
                 val targetRow = (item.row + dragOffsetY / cellHeightPx).roundToInt()
@@ -488,6 +537,7 @@ class WidgetGridLayout @JvmOverloads constructor(
                     commitWidgetItem(candidate)
                 }
                 exitEditMode()
+                if (view is GlassCalendarWidgetView) view.post { view.invalidate() }
                 return true
             }
         }
@@ -499,12 +549,17 @@ class WidgetGridLayout @JvmOverloads constructor(
             exitEditMode()
             return false
         }
-        val info = providerInfos[activeWidgetId] ?: return false
+        val info = providerInfos[activeWidgetId]
+        val resizeMode = if (item.isBuiltIn) {
+            AppWidgetProviderInfo.RESIZE_BOTH
+        } else {
+            info?.resizeMode ?: return false
+        }
         val rect = rectForItem(item)
 
         when (event.actionMasked) {
             MotionEvent.ACTION_DOWN -> {
-                activeEdge = detectResizeEdge(event.x, event.y, rect, info.resizeMode)
+                activeEdge = detectResizeEdge(event.x, event.y, rect, resizeMode)
                 if (activeEdge == ResizeEdge.NONE) {
                     if (!rect.contains(event.x, event.y)) {
                         exitEditMode()
@@ -521,12 +576,16 @@ class WidgetGridLayout @JvmOverloads constructor(
             MotionEvent.ACTION_MOVE -> {
                 if (activeEdge == ResizeEdge.NONE) return true
                 val (cellWDp, cellHDp) = getCellSizeDp()
-                val (minCols, minRows) = WidgetGridMath.minResizeSpanForDp(
-                    (info.minResizeWidth / density).roundToInt(),
-                    (info.minResizeHeight / density).roundToInt(),
-                    cellWDp, cellHDp,
-                    info.resizeMode, item.colSpan, item.rowSpan, cols, rows
-                )
+                val (minCols, minRows) = if (item.isBuiltIn) {
+                    2 to 2
+                } else {
+                    WidgetGridMath.minResizeSpanForDp(
+                        ((info?.minResizeWidth ?: 0) / density).roundToInt(),
+                        ((info?.minResizeHeight ?: 0) / density).roundToInt(),
+                        cellWDp, cellHDp,
+                        resizeMode, item.colSpan, item.rowSpan, cols, rows
+                    )
+                }
 
                 val dxCells = ((event.x - dragStartX) / cellWidthPx).roundToInt()
                 val dyCells = ((event.y - dragStartY) / cellHeightPx).roundToInt()
@@ -600,6 +659,7 @@ class WidgetGridLayout @JvmOverloads constructor(
         if (view != null) {
             view.layoutParams = buildLayoutParams(updated)
             updateWidgetSizeOptions(view, updated)
+            if (view is GlassCalendarWidgetView) view.post { view.invalidate() }
         }
         onWidgetChanged?.invoke(updated)
     }
@@ -628,10 +688,11 @@ class WidgetGridLayout @JvmOverloads constructor(
     }
 
     private fun rectForItem(item: WidgetItem): RectF {
-        val left = paddingLeft + item.col * cellWidthPx + widgetPaddingPx
-        val top = paddingTop + item.row * cellHeightPx + widgetPaddingPx
-        val right = paddingLeft + (item.col + item.colSpan) * cellWidthPx - widgetPaddingPx
-        val bottom = paddingTop + (item.row + item.rowSpan) * cellHeightPx - widgetPaddingPx
+        val pad = if (item.isBuiltIn) builtInWidgetGapPx else widgetPaddingPx
+        val left = paddingLeft + item.col * cellWidthPx + pad
+        val top = paddingTop + item.row * cellHeightPx + pad
+        val right = paddingLeft + (item.col + item.colSpan) * cellWidthPx - pad
+        val bottom = paddingTop + (item.row + item.rowSpan) * cellHeightPx - pad
         return RectF(left, top, right, bottom)
     }
 
@@ -668,7 +729,11 @@ class WidgetGridLayout @JvmOverloads constructor(
 
         if (editMode == EditMode.RESIZE) {
             val info = providerInfos[activeWidgetId]
-            val resizeMode = info?.resizeMode ?: AppWidgetProviderInfo.RESIZE_NONE
+            val resizeMode = if (target.isBuiltIn) {
+                AppWidgetProviderInfo.RESIZE_BOTH
+            } else {
+                info?.resizeMode ?: AppWidgetProviderInfo.RESIZE_NONE
+            }
             val canH = (resizeMode and AppWidgetProviderInfo.RESIZE_HORIZONTAL) != 0
             val canV = (resizeMode and AppWidgetProviderInfo.RESIZE_VERTICAL) != 0
             if (canH) {

@@ -14,10 +14,11 @@ import app.olauncher.R
 import app.olauncher.helper.getColorFromAttr
 import kotlin.math.abs
 
-class LauncherAppWidgetHostView(context: Context) : AppWidgetHostView(context) {
+class LauncherAppWidgetHostView(context: Context) : AppWidgetHostView(context), WidgetHostView {
 
-    var onWidgetLongPress: ((LauncherAppWidgetHostView) -> Unit)? = null
-    var isEditMode: Boolean = false
+    override val widgetId: Int get() = appWidgetId
+    override var onWidgetLongPress: ((View) -> Unit)? = null
+    override var isEditMode: Boolean = false
 
     private val touchSlop = ViewConfiguration.get(context).scaledTouchSlop
     private val longPressTimeout = ViewConfiguration.getLongPressTimeout().toLong()

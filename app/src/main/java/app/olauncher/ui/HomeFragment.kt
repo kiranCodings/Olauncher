@@ -57,6 +57,9 @@ import app.olauncher.ui.glass.GlassPopupMenu
 import app.olauncher.ui.glass.LiquidGlassTokens
 import app.olauncher.ui.glass.isLiquidGlassEnabled
 import app.olauncher.ui.widget.LauncherAppWidgetHostView
+import android.Manifest
+import androidx.activity.result.contract.ActivityResultContracts
+import app.olauncher.ui.widget.GlassCalendarWidgetView
 import app.olauncher.ui.widget.WidgetGridLayout
 import app.olauncher.ui.widget.WidgetPickerDialog
 import java.text.SimpleDateFormat
@@ -71,6 +74,14 @@ class HomeFragment : BaseFragment(), View.OnClickListener, View.OnLongClickListe
 
     private var _binding: FragmentHomeBinding? = null
     private val binding get() = _binding!!
+
+    private val requestCalendarPermissionLauncher = registerForActivityResult(
+        ActivityResultContracts.RequestPermission()
+    ) { granted ->
+        if (granted) {
+            binding.homeWidgetGrid.refreshBuiltInWidgets()
+        }
+    }
 
     override fun onCreateView(inflater: LayoutInflater, container: ViewGroup?, savedInstanceState: Bundle?): View {
         _binding = FragmentHomeBinding.inflate(inflater, container, false)
@@ -101,6 +112,7 @@ class HomeFragment : BaseFragment(), View.OnClickListener, View.OnLongClickListe
 
     override fun onResume() {
         super.onResume()
+        binding.homeWidgetGrid.refreshBuiltInWidgets()
         populateHomeScreen(false)
         viewModel.isOlauncherDefault()
         if ((viewModel.currentHomePage.value ?: 0) == 0) {
@@ -225,6 +237,9 @@ class HomeFragment : BaseFragment(), View.OnClickListener, View.OnLongClickListe
         }
         viewModel.isHomePagerScrolling.observe(viewLifecycleOwner) { scrolling ->
             if (scrolling) binding.homeWidgetGrid.cancelPendingGestures()
+        }
+        viewModel.glassConfigChanged.observe(viewLifecycleOwner) {
+            binding.homeWidgetGrid.refreshBuiltInWidgets()
         }
         viewModel.requestAddHomeWidget.observe(viewLifecycleOwner) {
             binding.mainLayout.post {
@@ -804,6 +819,10 @@ class HomeFragment : BaseFragment(), View.OnClickListener, View.OnLongClickListe
         val stored = prefs.getWidgetsForPage(0)
         val validItems = mutableListOf<WidgetItem>()
         for (item in stored) {
+            if (item.isBuiltIn) {
+                validItems.add(item)
+                continue
+            }
             if (manager.getAppWidgetInfo(item.appWidgetId) == null) {
                 prefs.removeWidgetItem(item.appWidgetId)
                 try {
@@ -826,7 +845,17 @@ class HomeFragment : BaseFragment(), View.OnClickListener, View.OnLongClickListe
             createHostView = { item, info ->
                 host.createView(mainActivity.applicationContext, item.appWidgetId, info) as LauncherAppWidgetHostView
             },
-            infoLookup = { id -> manager.getAppWidgetInfo(id) }
+            infoLookup = { id -> manager.getAppWidgetInfo(id) },
+            createBuiltInView = { item ->
+                GlassCalendarWidgetView(
+                    context = requireContext(),
+                    widgetId = item.appWidgetId,
+                    widgetType = item.builtInType.orEmpty(),
+                    onRequestCalendarPermission = {
+                        requestCalendarPermissionLauncher.launch(Manifest.permission.READ_CALENDAR)
+                    },
+                )
+            }
         )
     }
 
@@ -843,6 +872,31 @@ class HomeFragment : BaseFragment(), View.OnClickListener, View.OnLongClickListe
             cellHeightDp = cellHDp,
             cols = cols,
             rows = rows,
+            onBuiltInWidgetSelected = { builtInType, colSpan, rowSpan ->
+                val slot = WidgetGridMath.findFirstAvailableSlot(
+                    items = prefs.getWidgetsForPage(0),
+                    colSpan = colSpan,
+                    rowSpan = rowSpan,
+                    cols = cols,
+                    rows = rows,
+                    blockedCells = binding.homeWidgetGrid.blockedCells
+                )
+                if (slot == null) {
+                    requireContext().showToast(R.string.no_space_on_page)
+                    return@show
+                }
+                val newItem = WidgetItem(
+                    appWidgetId = prefs.nextBuiltInWidgetId(),
+                    pageIndex = 0,
+                    col = slot.first,
+                    row = slot.second,
+                    colSpan = colSpan,
+                    rowSpan = rowSpan,
+                    builtInType = builtInType,
+                )
+                prefs.upsertWidgetItem(newItem)
+                loadHomeWidgets()
+            },
             onWidgetSelected = { providerInfo, colSpan, rowSpan ->
                 val slot = WidgetGridMath.findFirstAvailableSlot(
                     items = prefs.getWidgetsForPage(0),
@@ -876,8 +930,8 @@ class HomeFragment : BaseFragment(), View.OnClickListener, View.OnLongClickListe
         binding.mainLayout.getLocationOnScreen(rootLoc)
         if (kotlin.math.abs(rootLoc[0]) > 4) return
         val mainActivity = activity as? MainActivity ?: return
-        val info = mainActivity.appWidgetManager.getAppWidgetInfo(item.appWidgetId)
-        val canResize = info != null && info.resizeMode != AppWidgetProviderInfo.RESIZE_NONE
+        val info = if (item.isBuiltIn) null else mainActivity.appWidgetManager.getAppWidgetInfo(item.appWidgetId)
+        val canResize = item.isBuiltIn || (info != null && info.resizeMode != AppWidgetProviderInfo.RESIZE_NONE)
 
         val rawX = if (widgetView.x + widgetView.width / 2f < binding.mainLayout.width / 2f) {
             widgetView.x + 12.dpToPx()
@@ -894,6 +948,7 @@ class HomeFragment : BaseFragment(), View.OnClickListener, View.OnLongClickListe
         binding.homePopupAnchor.y = rawY.coerceIn(0f, (binding.mainLayout.height - 1).coerceAtLeast(0).toFloat())
 
         val items = buildList {
+            if (item.isBuiltIn) add(GlassMenuItem(4, getString(R.string.calendars)))
             add(GlassMenuItem(1, getString(R.string.move_widget)))
             if (canResize) add(GlassMenuItem(2, getString(R.string.resize_widget)))
             add(GlassMenuItem(3, getString(R.string.remove), destructive = true))
@@ -908,14 +963,19 @@ class HomeFragment : BaseFragment(), View.OnClickListener, View.OnLongClickListe
             screenY = screenY,
         ) { id ->
             when (id) {
+                4 -> app.olauncher.helper.CalendarRepository.showCalendarFilterDialog(requireContext()) {
+                    binding.homeWidgetGrid.refreshBuiltInWidgets()
+                }
                 1 -> binding.homeWidgetGrid.enterMoveMode(item.appWidgetId)
                 2 -> binding.homeWidgetGrid.enterResizeMode(item.appWidgetId)
                 3 -> {
                     prefs.removeWidgetItem(item.appWidgetId)
                     binding.homeWidgetGrid.removeWidgetView(item.appWidgetId)
-                    try {
-                        mainActivity.appWidgetHost.deleteAppWidgetId(item.appWidgetId)
-                    } catch (_: Exception) {
+                    if (!item.isBuiltIn) {
+                        try {
+                            mainActivity.appWidgetHost.deleteAppWidgetId(item.appWidgetId)
+                        } catch (_: Exception) {
+                        }
                     }
                 }
             }

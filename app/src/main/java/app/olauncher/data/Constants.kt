@@ -96,6 +96,9 @@ object Constants {
     const val LOCK_METHOD_TIMEOUT = 1
     const val LOCK_METHOD_DEVICE_ADMIN = 2
 
+    const val WIDGET_TYPE_GLASS_CALENDAR_MONTH = "glass_calendar_month"
+    const val WIDGET_TYPE_GLASS_CALENDAR_AGENDA = "glass_calendar_agenda"
+
     const val HINT_RATE_US = 15
 
     const val LONG_PRESS_DELAY_MS = 500L

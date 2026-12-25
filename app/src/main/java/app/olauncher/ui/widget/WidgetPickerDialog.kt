@@ -41,7 +41,8 @@ object WidgetPickerDialog {
             val colSpan: Int,
             val rowSpan: Int,
             var preview: Drawable?,
-            val info: AppWidgetProviderInfo,
+            val info: AppWidgetProviderInfo?,
+            val builtInType: String? = null,
         ) : Row()
     }
 
@@ -52,6 +53,7 @@ object WidgetPickerDialog {
         cellHeightDp: Float,
         cols: Int = Constants.WIDGET_GRID_COLUMNS,
         rows: Int = Constants.WIDGET_GRID_ROWS,
+        onBuiltInWidgetSelected: ((builtInType: String, colSpan: Int, rowSpan: Int) -> Unit)? = null,
         onWidgetSelected: (AppWidgetProviderInfo, colSpan: Int, rowSpan: Int) -> Unit,
     ) {
         val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
@@ -71,12 +73,49 @@ object WidgetPickerDialog {
 
         val adapter = PickerAdapter(displayedRows, scope) { entry ->
             dialog.dismiss()
-            onWidgetSelected(entry.info, entry.colSpan, entry.rowSpan)
+            val builtIn = entry.builtInType
+            if (builtIn != null) {
+                onBuiltInWidgetSelected?.invoke(builtIn, entry.colSpan, entry.rowSpan)
+            } else {
+                entry.info?.let { onWidgetSelected(it, entry.colSpan, entry.rowSpan) }
+            }
         }
 
         val binding = pickerBinding ?: return
         binding.rvWidgets.layoutManager = LinearLayoutManager(dialog.context)
         binding.rvWidgets.adapter = adapter
+
+        fun buildBuiltInEntries(): List<Row.Entry> {
+            val section = context.getString(R.string.liquid_glass_widgets)
+            // Medium balanced defaults (4x4 for Month, 3x3/2x3 for Schedule) instead of oversized 6x6
+            val monthCols = cols.coerceAtMost(4)
+            val monthRows = rows.coerceAtMost(4)
+            val agendaCols = cols.coerceAtMost(if (cols >= 5) 3 else 2)
+            val agendaRows = rows.coerceAtMost(3)
+            return listOf(
+                Row.Entry(
+                    appName = section,
+                    label = context.getString(R.string.glass_calendar_month),
+                    colSpan = monthCols,
+                    rowSpan = monthRows,
+                    preview = createGlassPreviewDrawable(context, isMonth = true),
+                    info = null,
+                    builtInType = Constants.WIDGET_TYPE_GLASS_CALENDAR_MONTH,
+                ),
+                Row.Entry(
+                    appName = section,
+                    label = context.getString(R.string.glass_calendar_agenda),
+                    colSpan = agendaCols,
+                    rowSpan = agendaRows,
+                    preview = createGlassPreviewDrawable(context, isMonth = false),
+                    info = null,
+                    builtInType = Constants.WIDGET_TYPE_GLASS_CALENDAR_AGENDA,
+                ),
+            )
+        }
+
+        val builtInEntries = if (onBuiltInWidgetSelected != null) buildBuiltInEntries() else emptyList()
+        allEntries.addAll(builtInEntries)
 
         fun applyFilter(query: String) {
             val q = query.trim().lowercase()
@@ -98,6 +137,10 @@ object WidgetPickerDialog {
             }
             adapter.notifyDataSetChanged()
             binding.tvNoWidgets.isVisible = filtered.isEmpty()
+        }
+
+        if (builtInEntries.isNotEmpty()) {
+            applyFilter("")
         }
 
         binding.etSearchWidgets.addTextChangedListener(object : TextWatcher {
@@ -144,6 +187,7 @@ object WidgetPickerDialog {
                 }.sortedWith(compareBy({ it.appName.lowercase() }, { it.label.lowercase() }))
             }
             allEntries.clear()
+            allEntries.addAll(builtInEntries)
             allEntries.addAll(loaded)
             applyFilter(binding.etSearchWidgets.text?.toString().orEmpty())
         }
@@ -209,17 +253,18 @@ object WidgetPickerDialog {
                     b.widgetRow.isVisible = true
                     b.tvWidgetLabel.text = row.label
                     b.tvWidgetSize.text = b.root.context.getString(R.string.widget_size_format, row.colSpan, row.rowSpan)
-                    val key = row.info.provider.flattenToShortString()
+                    val providerInfo = row.info
+                    val key = providerInfo?.provider?.flattenToShortString() ?: row.builtInType.orEmpty()
                     b.ivPreview.tag = key
                     val cached = row.preview ?: previewCache[key]
                     b.ivPreview.setImageDrawable(cached)
-                    if (cached == null) {
+                    if (cached == null && providerInfo != null) {
                         val ctx = b.root.context.applicationContext
                         val dpi = ctx.resources.displayMetrics.densityDpi
                         scope.launch {
                             val drawable = withContext(Dispatchers.IO) {
                                 try {
-                                    row.info.loadPreviewImage(ctx, dpi) ?: row.info.loadIcon(ctx, dpi)
+                                    providerInfo.loadPreviewImage(ctx, dpi) ?: providerInfo.loadIcon(ctx, dpi)
                                 } catch (_: Exception) {
                                     null
                                 }
@@ -257,5 +302,21 @@ object WidgetPickerDialog {
         }
 
         override fun getItemCount(): Int = rows.size
+    }
+
+    private fun createGlassPreviewDrawable(context: Context, isMonth: Boolean): Drawable {
+        val density = context.resources.displayMetrics.density
+        val shape = android.graphics.drawable.GradientDrawable().apply {
+            this.shape = android.graphics.drawable.GradientDrawable.RECTANGLE
+            cornerRadius = 10f * density
+            colors = if (isMonth) {
+                intArrayOf(android.graphics.Color.argb(180, 96, 148, 255), android.graphics.Color.argb(140, 142, 86, 255))
+            } else {
+                intArrayOf(android.graphics.Color.argb(180, 62, 198, 168), android.graphics.Color.argb(140, 72, 134, 245))
+            }
+            orientation = android.graphics.drawable.GradientDrawable.Orientation.TL_BR
+            setStroke((1f * density).toInt().coerceAtLeast(1), android.graphics.Color.argb(130, 255, 255, 255))
+        }
+        return shape
     }
 }

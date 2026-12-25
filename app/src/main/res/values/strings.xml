@@ -37,6 +37,14 @@
     <string name="lock_method_device_admin_short">Device Admin</string>
     <string name="write_settings_permission_title">Modify system settings</string>
     <string name="write_settings_permission_msg">To lock the screen without Accessibility while keeping fingerprint unlock, allow Modify system settings. The launcher briefly lowers the screen timeout and restores it immediately once the screen sleeps.</string>
+    <string name="liquid_glass_widgets">Liquid Glass</string>
+    <string name="glass_calendar_month">Calendar month view</string>
+    <string name="glass_calendar_agenda">Calendar schedule</string>
+    <string name="calendar_access_needed">Calendar access needed</string>
+    <string name="allow_calendar">Allow Calendar</string>
+    <string name="nothing_scheduled">Nothing scheduled</string>
+    <string name="calendars">Calendars</string>
+    <string name="no_calendars_found">No calendars found</string>
     <string name="home_button_show_recents">Home button for recents</string>
     <string name="admin_permission_message">Olauncher promises to use the accessibility permission responsibly. Olauncher does not collect or share any data.</string>
     <string name="about">About</string>
