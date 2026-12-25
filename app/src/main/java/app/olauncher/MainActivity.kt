@@ -222,6 +222,18 @@ class MainActivity : AppCompatActivity() {
         launcherApps.registerCallback(launcherAppsCallback!!)
     }
 
+    override fun dispatchKeyEvent(event: android.view.KeyEvent): Boolean {
+        if (event.action == android.view.KeyEvent.ACTION_DOWN &&
+            (event.keyCode == android.view.KeyEvent.KEYCODE_VOLUME_DOWN ||
+                event.keyCode == android.view.KeyEvent.KEYCODE_VOLUME_UP) &&
+            app.olauncher.helper.TimerAlertReceiver.isAlarmRinging
+        ) {
+            app.olauncher.helper.TimerAlertReceiver.stopAlarm(this)
+            return true
+        }
+        return super.dispatchKeyEvent(event)
+    }
+
     override fun onStop() {
         isResumed = false
         try {

@@ -45,6 +45,11 @@
     <string name="nothing_scheduled">Nothing scheduled</string>
     <string name="calendars">Calendars</string>
     <string name="no_calendars_found">No calendars found</string>
+    <string name="glass_timer">Quick timer</string>
+    <string name="timer_set_format">Timer set for %1$dm</string>
+    <string name="timer_ends_format">Ends %1$s</string>
+    <string name="timer_slide_hint">Slide to set</string>
+    <string name="timer_minutes_unit">min</string>
     <string name="home_button_show_recents">Home button for recents</string>
     <string name="admin_permission_message">Olauncher promises to use the accessibility permission responsibly. Olauncher does not collect or share any data.</string>
     <string name="about">About</string>

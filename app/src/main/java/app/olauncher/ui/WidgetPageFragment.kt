@@ -41,6 +41,7 @@ import app.olauncher.ui.glass.isLiquidGlassEnabled
 import android.Manifest
 import androidx.activity.result.contract.ActivityResultContracts
 import app.olauncher.ui.widget.GlassCalendarWidgetView
+import app.olauncher.ui.widget.GlassTimerWidgetView
 import app.olauncher.ui.widget.LauncherAppWidgetHostView
 import app.olauncher.ui.widget.WidgetGridLayout
 import app.olauncher.ui.widget.WidgetPickerDialog
@@ -246,14 +247,21 @@ class WidgetPageFragment : BaseFragment() {
             },
             infoLookup = { id -> manager.getAppWidgetInfo(id) },
             createBuiltInView = { item ->
-                GlassCalendarWidgetView(
-                    context = requireContext(),
-                    widgetId = item.appWidgetId,
-                    widgetType = item.builtInType.orEmpty(),
-                    onRequestCalendarPermission = {
-                        requestCalendarPermissionLauncher.launch(Manifest.permission.READ_CALENDAR)
-                    },
-                )
+                if (item.builtInType == Constants.WIDGET_TYPE_GLASS_TIMER) {
+                    GlassTimerWidgetView(
+                        context = requireContext(),
+                        widgetId = item.appWidgetId,
+                    )
+                } else {
+                    GlassCalendarWidgetView(
+                        context = requireContext(),
+                        widgetId = item.appWidgetId,
+                        widgetType = item.builtInType.orEmpty(),
+                        onRequestCalendarPermission = {
+                            requestCalendarPermissionLauncher.launch(Manifest.permission.READ_CALENDAR)
+                        },
+                    )
+                }
             }
         )
         binding.emptyHintGlass.isVisible = reflowed.isEmpty()
@@ -299,8 +307,10 @@ class WidgetPageFragment : BaseFragment() {
             widgetView.x + widgetView.width - 12.dpToPx()
         }
         val anchorY = widgetView.y + widgetView.height / 2f
+        val isCalendar = item.builtInType == Constants.WIDGET_TYPE_GLASS_CALENDAR_MONTH ||
+            item.builtInType == Constants.WIDGET_TYPE_GLASS_CALENDAR_AGENDA
         val items = buildList {
-            if (item.isBuiltIn) {
+            if (isCalendar) {
                 add(GlassMenuItem(MENU_CALENDARS, getString(R.string.calendars)))
             }
             add(GlassMenuItem(MENU_MOVE_WIDGET, getString(R.string.move_widget)))

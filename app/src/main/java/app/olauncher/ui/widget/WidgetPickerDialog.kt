@@ -111,6 +111,15 @@ object WidgetPickerDialog {
                     info = null,
                     builtInType = Constants.WIDGET_TYPE_GLASS_CALENDAR_AGENDA,
                 ),
+                Row.Entry(
+                    appName = section,
+                    label = context.getString(R.string.glass_timer),
+                    colSpan = cols.coerceAtMost(2),
+                    rowSpan = rows.coerceAtMost(3),
+                    preview = createGlassPreviewDrawable(context, isMonth = false, isTimer = true),
+                    info = null,
+                    builtInType = Constants.WIDGET_TYPE_GLASS_TIMER,
+                ),
             )
         }
 
@@ -304,15 +313,15 @@ object WidgetPickerDialog {
         override fun getItemCount(): Int = rows.size
     }
 
-    private fun createGlassPreviewDrawable(context: Context, isMonth: Boolean): Drawable {
+    private fun createGlassPreviewDrawable(context: Context, isMonth: Boolean, isTimer: Boolean = false): Drawable {
         val density = context.resources.displayMetrics.density
         val shape = android.graphics.drawable.GradientDrawable().apply {
             this.shape = android.graphics.drawable.GradientDrawable.RECTANGLE
             cornerRadius = 10f * density
-            colors = if (isMonth) {
-                intArrayOf(android.graphics.Color.argb(180, 96, 148, 255), android.graphics.Color.argb(140, 142, 86, 255))
-            } else {
-                intArrayOf(android.graphics.Color.argb(180, 62, 198, 168), android.graphics.Color.argb(140, 72, 134, 245))
+            colors = when {
+                isTimer -> intArrayOf(android.graphics.Color.argb(190, 255, 79, 123), android.graphics.Color.argb(145, 255, 148, 86))
+                isMonth -> intArrayOf(android.graphics.Color.argb(180, 96, 148, 255), android.graphics.Color.argb(140, 142, 86, 255))
+                else -> intArrayOf(android.graphics.Color.argb(180, 62, 198, 168), android.graphics.Color.argb(140, 72, 134, 245))
             }
             orientation = android.graphics.drawable.GradientDrawable.Orientation.TL_BR
             setStroke((1f * density).toInt().coerceAtLeast(1), android.graphics.Color.argb(130, 255, 255, 255))

@@ -24,6 +24,11 @@
     <uses-permission android:name="com.android.alarm.permission.SET_ALARM" />
     <!--Used for built-in Liquid Glass Calendar widgets-->
     <uses-permission android:name="android.permission.READ_CALENDAR" />
+    <!--Used for built-in Liquid Glass Quick Timer finish alert-->
+    <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+    <uses-permission android:name="android.permission.VIBRATE" />
+    <uses-permission android:name="android.permission.WAKE_LOCK" />
+    <uses-permission android:name="android.permission.USE_EXACT_ALARM" />
     <!--Used for Private Space support on Android 15+-->
     <uses-permission android:name="android.permission.ACCESS_HIDDEN_PROFILES" />
 
@@ -96,6 +101,10 @@
                 <action android:name="android.app.action.DEVICE_ADMIN_ENABLED" />
             </intent-filter>
         </receiver>
+
+        <receiver
+            android:name=".helper.TimerAlertReceiver"
+            android:exported="false" />
 
     </application>
 

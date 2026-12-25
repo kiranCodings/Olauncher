@@ -204,7 +204,10 @@ class WidgetGridLayout @JvmOverloads constructor(
         val removedIds = hostViews.keys.filter { it !in incomingIds }
         for (id in removedIds) {
             hostViews.remove(id)?.let { view ->
-                if (view is GlassCalendarWidgetView) view.release()
+                when (view) {
+                    is GlassCalendarWidgetView -> view.release()
+                    is GlassTimerWidgetView -> view.release()
+                }
                 removeView(view)
             }
             providerInfos.remove(id)
@@ -222,8 +225,9 @@ class WidgetGridLayout @JvmOverloads constructor(
                         existingView.layoutParams = buildLayoutParams(item)
                         layoutChanged = true
                     }
-                    if (existingView is GlassCalendarWidgetView) {
-                        existingView.applyGlassState()
+                    when (existingView) {
+                        is GlassCalendarWidgetView -> existingView.applyGlassState()
+                        is GlassTimerWidgetView -> existingView.applyGlassState()
                     }
                 } else {
                     val builtInView = createBuiltInView?.invoke(item) ?: continue
@@ -275,9 +279,12 @@ class WidgetGridLayout @JvmOverloads constructor(
 
     fun refreshBuiltInWidgets() {
         hostViews.values.forEach { view ->
-            if (view is GlassCalendarWidgetView) {
-                view.applyGlassState()
-                view.refreshData()
+            when (view) {
+                is GlassCalendarWidgetView -> {
+                    view.applyGlassState()
+                    view.refreshData()
+                }
+                is GlassTimerWidgetView -> view.applyGlassState()
             }
         }
     }
@@ -333,7 +340,10 @@ class WidgetGridLayout @JvmOverloads constructor(
     fun removeWidgetView(appWidgetId: Int) {
         if (activeWidgetId == appWidgetId) exitEditMode()
         hostViews.remove(appWidgetId)?.let { view ->
-            if (view is GlassCalendarWidgetView) view.release()
+            when (view) {
+                is GlassCalendarWidgetView -> view.release()
+                is GlassTimerWidgetView -> view.release()
+            }
             removeView(view)
         }
         providerInfos.remove(appWidgetId)
@@ -379,7 +389,7 @@ class WidgetGridLayout @JvmOverloads constructor(
             val params = buildLayoutParams(item)
             view.layoutParams = params
             updateWidgetSizeOptions(view, item)
-            if (view is GlassCalendarWidgetView) view.post { view.invalidate() }
+            if (view is app.olauncher.ui.glass.LiquidGlassView) view.post { view.invalidate() }
         }
     }
 
@@ -511,7 +521,7 @@ class WidgetGridLayout @JvmOverloads constructor(
                 dragOffsetY = event.y - dragStartY
                 view.translationX = dragOffsetX
                 view.translationY = dragOffsetY
-                if (view is GlassCalendarWidgetView) view.invalidate()
+                if (view is app.olauncher.ui.glass.LiquidGlassView) view.invalidate()
 
                 val targetCol = (item.col + dragOffsetX / cellWidthPx).roundToInt()
                 val targetRow = (item.row + dragOffsetY / cellHeightPx).roundToInt()
@@ -537,7 +547,7 @@ class WidgetGridLayout @JvmOverloads constructor(
                     commitWidgetItem(candidate)
                 }
                 exitEditMode()
-                if (view is GlassCalendarWidgetView) view.post { view.invalidate() }
+                if (view is app.olauncher.ui.glass.LiquidGlassView) view.post { view.invalidate() }
                 return true
             }
         }
@@ -659,7 +669,7 @@ class WidgetGridLayout @JvmOverloads constructor(
         if (view != null) {
             view.layoutParams = buildLayoutParams(updated)
             updateWidgetSizeOptions(view, updated)
-            if (view is GlassCalendarWidgetView) view.post { view.invalidate() }
+            if (view is app.olauncher.ui.glass.LiquidGlassView) view.post { view.invalidate() }
         }
         onWidgetChanged?.invoke(updated)
     }

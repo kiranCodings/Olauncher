@@ -98,6 +98,7 @@ object Constants {
 
     const val WIDGET_TYPE_GLASS_CALENDAR_MONTH = "glass_calendar_month"
     const val WIDGET_TYPE_GLASS_CALENDAR_AGENDA = "glass_calendar_agenda"
+    const val WIDGET_TYPE_GLASS_TIMER = "glass_timer"
 
     const val HINT_RATE_US = 15
 

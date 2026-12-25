@@ -60,6 +60,7 @@ import app.olauncher.ui.widget.LauncherAppWidgetHostView
 import android.Manifest
 import androidx.activity.result.contract.ActivityResultContracts
 import app.olauncher.ui.widget.GlassCalendarWidgetView
+import app.olauncher.ui.widget.GlassTimerWidgetView
 import app.olauncher.ui.widget.WidgetGridLayout
 import app.olauncher.ui.widget.WidgetPickerDialog
 import java.text.SimpleDateFormat
@@ -847,14 +848,21 @@ class HomeFragment : BaseFragment(), View.OnClickListener, View.OnLongClickListe
             },
             infoLookup = { id -> manager.getAppWidgetInfo(id) },
             createBuiltInView = { item ->
-                GlassCalendarWidgetView(
-                    context = requireContext(),
-                    widgetId = item.appWidgetId,
-                    widgetType = item.builtInType.orEmpty(),
-                    onRequestCalendarPermission = {
-                        requestCalendarPermissionLauncher.launch(Manifest.permission.READ_CALENDAR)
-                    },
-                )
+                if (item.builtInType == Constants.WIDGET_TYPE_GLASS_TIMER) {
+                    GlassTimerWidgetView(
+                        context = requireContext(),
+                        widgetId = item.appWidgetId,
+                    )
+                } else {
+                    GlassCalendarWidgetView(
+                        context = requireContext(),
+                        widgetId = item.appWidgetId,
+                        widgetType = item.builtInType.orEmpty(),
+                        onRequestCalendarPermission = {
+                            requestCalendarPermissionLauncher.launch(Manifest.permission.READ_CALENDAR)
+                        },
+                    )
+                }
             }
         )
     }
@@ -947,8 +955,10 @@ class HomeFragment : BaseFragment(), View.OnClickListener, View.OnLongClickListe
         binding.homePopupAnchor.x = rawX.coerceIn(0f, (binding.mainLayout.width - 1).coerceAtLeast(0).toFloat())
         binding.homePopupAnchor.y = rawY.coerceIn(0f, (binding.mainLayout.height - 1).coerceAtLeast(0).toFloat())
 
+        val isCalendar = item.builtInType == Constants.WIDGET_TYPE_GLASS_CALENDAR_MONTH ||
+            item.builtInType == Constants.WIDGET_TYPE_GLASS_CALENDAR_AGENDA
         val items = buildList {
-            if (item.isBuiltIn) add(GlassMenuItem(4, getString(R.string.calendars)))
+            if (isCalendar) add(GlassMenuItem(4, getString(R.string.calendars)))
             add(GlassMenuItem(1, getString(R.string.move_widget)))
             if (canResize) add(GlassMenuItem(2, getString(R.string.resize_widget)))
             add(GlassMenuItem(3, getString(R.string.remove), destructive = true))
