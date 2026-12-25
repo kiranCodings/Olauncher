@@ -30,6 +30,7 @@ import android.view.MotionEvent
 import android.view.View
 import android.view.ViewConfiguration
 import app.olauncher.R
+import app.olauncher.data.Constants
 import app.olauncher.helper.MediaNotificationListenerService
 import app.olauncher.helper.isDarkThemeOn
 import app.olauncher.ui.glass.LiquidGlassTokens
@@ -50,6 +51,7 @@ import kotlin.math.min
 class GlassMusicWidgetView(
     context: Context,
     override val widgetId: Int,
+    private val widgetType: String = Constants.WIDGET_TYPE_GLASS_MUSIC,
 ) : LiquidGlassView(context), WidgetHostView {
 
     override var isEditMode: Boolean = false
@@ -74,6 +76,11 @@ class GlassMusicWidgetView(
     private var trackArtist: String = ""
     private var trackAlbum: String = ""
     private var albumArt: Bitmap? = null
+    private var blurredAlbumBg: Bitmap? = null
+    private var artBgNode: android.graphics.RenderNode? = null
+    private var lastArtBgW = 0
+    private var lastArtBgH = 0
+    private var lastArtBgBmp: Bitmap? = null
     private var artAccentColor: Int = Color.rgb(120, 140, 255)
     private var isPlaying: Boolean = false
     private var durationMs: Long = 0L
@@ -86,8 +93,17 @@ class GlassMusicWidgetView(
     private val prevRect = RectF()
     private val playPauseRect = RectF()
     private val nextRect = RectF()
+    private val heartRect = RectF()
+    private val shareRect = RectF()
     private val allowBtnRect = RectF()
     private val openAppRect = RectF()
+    private val likedTracks = HashSet<String>()
+    private val insetFillPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.FILL }
+    private val insetBorderPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        style = Paint.Style.STROKE
+        strokeWidth = 0.75f * density
+    }
+    private val artClipPath = Path()
 
     // Paints
     private val artPaint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
@@ -266,10 +282,12 @@ class GlassMusicWidgetView(
         if (newArt != null) {
             if (newArt !== albumArt) {
                 albumArt = newArt
+                blurredAlbumBg = createBlurredBackground(newArt)
                 artAccentColor = extractMoodColor(newArt)
             }
         } else {
             albumArt = null
+            blurredAlbumBg = null
         }
 
         val pb = controller.playbackState
@@ -305,6 +323,92 @@ class GlassMusicWidgetView(
     private fun stopProgressTick() {
         progressTickRunnable?.let { handler.removeCallbacks(it) }
         progressTickRunnable = null
+    }
+
+    private fun createBlurredBackground(src: Bitmap): Bitmap {
+        // High-res multi-pass smooth blur fallback for API < 31 (never blocky 24x24 pixelation)
+        return try {
+            val size = 96
+            val small = Bitmap.createScaledBitmap(src, size, size, true)
+            val blurred = fastStackBlur(small, radius = 14)
+            if (small !== src && small !== blurred) small.recycle()
+            blurred
+        } catch (_: Exception) {
+            src
+        }
+    }
+
+    private fun fastStackBlur(src: Bitmap, radius: Int): Bitmap {
+        val w = src.width
+        val h = src.height
+        val pix = IntArray(w * h)
+        src.getPixels(pix, 0, w, 0, 0, w, h)
+        val tmp = IntArray(w * h)
+        val r = radius.coerceIn(1, 24)
+        // 3-pass separable box blur approximates a true silky Gaussian blur
+        repeat(3) {
+            for (y in 0 until h) {
+                val rowOff = y * w
+                for (x in 0 until w) {
+                    var rs = 0; var gs = 0; var bs = 0; var c = 0
+                    val x0 = (x - r).coerceAtLeast(0)
+                    val x1 = (x + r).coerceAtMost(w - 1)
+                    for (xx in x0..x1) {
+                        val p = pix[rowOff + xx]
+                        rs += (p shr 16) and 0xFF
+                        gs += (p shr 8) and 0xFF
+                        bs += p and 0xFF
+                        c++
+                    }
+                    tmp[rowOff + x] = Color.rgb(rs / c, gs / c, bs / c)
+                }
+            }
+            for (x in 0 until w) {
+                for (y in 0 until h) {
+                    var rs = 0; var gs = 0; var bs = 0; var c = 0
+                    val y0 = (y - r).coerceAtLeast(0)
+                    val y1 = (y + r).coerceAtMost(h - 1)
+                    for (yy in y0..y1) {
+                        val p = tmp[yy * w + x]
+                        rs += (p shr 16) and 0xFF
+                        gs += (p shr 8) and 0xFF
+                        bs += p and 0xFF
+                        c++
+                    }
+                    pix[y * w + x] = Color.rgb(rs / c, gs / c, bs / c)
+                }
+            }
+        }
+        return Bitmap.createBitmap(pix, w, h, Bitmap.Config.ARGB_8888)
+    }
+
+    private fun drawSmoothBlurredAlbumBackground(canvas: Canvas, bmp: Bitmap, w: Float, h: Float) {
+        if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.S && canvas.isHardwareAccelerated) {
+            val wi = w.toInt().coerceAtLeast(1)
+            val hi = h.toInt().coerceAtLeast(1)
+            val node = artBgNode ?: android.graphics.RenderNode("OrbAlbumBg").also { artBgNode = it }
+            if (wi != lastArtBgW || hi != lastArtBgH || bmp !== lastArtBgBmp) {
+                lastArtBgW = wi
+                lastArtBgH = hi
+                lastArtBgBmp = bmp
+                node.setPosition(0, 0, wi, hi)
+                val rec = node.beginRecording(wi, hi)
+                drawCenterCroppedBitmap(rec, bmp, 0f, 0f, w, h)
+                node.endRecording()
+                val blurPx = 14f * density
+                val vibrancy = android.graphics.RenderEffect.createColorFilterEffect(
+                    LiquidGlassTokens.createVibrancyFilter(brightness = -0.02f, saturation = 1.25f)
+                )
+                node.setRenderEffect(
+                    android.graphics.RenderEffect.createBlurEffect(
+                        blurPx, blurPx, vibrancy, Shader.TileMode.CLAMP
+                    )
+                )
+            }
+            canvas.drawRenderNode(node)
+        } else {
+            drawCenterCroppedBitmap(canvas, blurredAlbumBg ?: bmp, 0f, 0f, w, h)
+        }
     }
 
     private fun extractMoodColor(bitmap: Bitmap): Int {
@@ -353,6 +457,8 @@ class GlassMusicWidgetView(
         prevRect.setEmpty()
         playPauseRect.setEmpty()
         nextRect.setEmpty()
+        heartRect.setEmpty()
+        shareRect.setEmpty()
         allowBtnRect.setEmpty()
         openAppRect.setEmpty()
 
@@ -380,13 +486,439 @@ class GlassMusicWidgetView(
             canvas.drawRect(0f, 0f, w, h, moodPaint)
         }
 
-        val hDp = h / density
-        if (hDp < 155f) {
-            drawCompactHorizontal(canvas, w, h)
-        } else {
-            drawHeroVertical(canvas, w, h)
+        when (widgetType) {
+            Constants.WIDGET_TYPE_GLASS_MUSIC_ORB -> drawOrbStyle(canvas, w, h)
+            Constants.WIDGET_TYPE_GLASS_MUSIC_BAR -> drawMinimalBarStyle(canvas, w, h)
+            Constants.WIDGET_TYPE_GLASS_MUSIC_SPLIT -> drawSplitCardStyle(canvas, w, h)
+            else -> {
+                val hDp = h / density
+                if (hDp < 155f) {
+                    drawCompactHorizontal(canvas, w, h)
+                } else {
+                    drawHeroVertical(canvas, w, h)
+                }
+            }
         }
     }
+
+    /** Reference 1: Full-bleed blurred album art card background + circular art + Prev/Play/Next + glass name & player pills. */
+    private fun drawOrbStyle(canvas: Canvas, w: Float, h: Float) {
+        val pad = 16f * density
+        val dark = context.isDarkThemeOn() || context.isLiquidGlassEnabled()
+
+        // Full-bleed silky GPU Gaussian-blurred album art fills the entire Orb card background
+        val rawArt = albumArt
+        if (rawArt != null) {
+            drawSmoothBlurredAlbumBackground(canvas, rawArt, w, h)
+            scrimPaint.shader = LinearGradient(
+                0f, 0f, 0f, h,
+                intArrayOf(Color.argb(30, 0, 0, 0), Color.argb(55, 0, 0, 0), Color.argb(110, 0, 0, 0)),
+                floatArrayOf(0f, 0.5f, 1f),
+                Shader.TileMode.CLAMP
+            )
+            canvas.drawRect(0f, 0f, w, h, scrimPaint)
+        }
+
+        // Frosted glass material applied specifically to the name/artist pill and bottom player pill
+        insetFillPaint.color = if (dark) Color.argb(62, 255, 255, 255) else Color.argb(48, 255, 255, 255)
+        insetBorderPaint.color = if (dark) Color.argb(88, 255, 255, 255) else Color.argb(60, 255, 255, 255)
+
+        // Subtle top header row
+        val headerY = 20f * density
+        drawWaveformIcon(canvas, pad + 7f * density, headerY - 4f * density, 5.5f * density, secondaryColor(195))
+        timePaint.textSize = 10.5f * density
+        timePaint.color = secondaryColor(210)
+        timePaint.textAlign = Paint.Align.LEFT
+        canvas.drawText("NOW PLAYING", pad + 19f * density, headerY, timePaint)
+        timePaint.textAlign = Paint.Align.RIGHT
+        timePaint.color = secondaryColor(160)
+        canvas.drawText(if (isPlaying) "PLAYING" else "PLAY NOW", w - pad, headerY, timePaint)
+
+        // Bottom inset progress pill
+        val bottomPillH = 40f * density.coerceAtMost(h * 0.17f)
+        val bottomPillTop = h - pad - bottomPillH
+        val bottomPillRect = RectF(pad, bottomPillTop, w - pad, bottomPillTop + bottomPillH)
+        canvas.drawRoundRect(bottomPillRect, bottomPillH / 2f, bottomPillH / 2f, insetFillPaint)
+        canvas.drawRoundRect(bottomPillRect, bottomPillH / 2f, bottomPillH / 2f, insetBorderPaint)
+
+        val pos = currentPositionMs()
+        val remain = (durationMs - pos).coerceAtLeast(0L)
+        val barCy = bottomPillRect.centerY()
+        val timeTextPad = 14f * density
+        timePaint.textSize = 9.5f * density
+        timePaint.color = secondaryColor(185)
+        timePaint.textAlign = Paint.Align.LEFT
+        val elapsedStr = formatDuration(pos)
+        canvas.drawText(elapsedStr, bottomPillRect.left + timeTextPad, barCy + 3.5f * density, timePaint)
+        timePaint.textAlign = Paint.Align.RIGHT
+        val remainStr = if (durationMs > 0L) "-${formatDuration(remain)}" else "--:--"
+        canvas.drawText(remainStr, bottomPillRect.right - timeTextPad, barCy + 3.5f * density, timePaint)
+
+        val progLeft = bottomPillRect.left + 52f * density
+        val progRight = bottomPillRect.right - 56f * density
+        if (progRight > progLeft + 20f * density) {
+            val frac = if (durationMs > 0L) (pos.toFloat() / durationMs.toFloat()).coerceIn(0f, 1f) else 0f
+            val bh = 2.5f * density
+            trackBgPaint.color = Color.argb(65, 255, 255, 255)
+            canvas.drawRoundRect(progLeft, barCy - bh / 2f, progRight, barCy + bh / 2f, bh / 2f, bh / 2f, trackBgPaint)
+            if (frac > 0f) {
+                trackFgPaint.color = Color.WHITE
+                canvas.drawRoundRect(progLeft, barCy - bh / 2f, progLeft + (progRight - progLeft) * frac, barCy + bh / 2f, bh / 2f, bh / 2f, trackFgPaint)
+            }
+        }
+
+        // Middle inset title + artist + Share + Heart pill
+        val infoPillH = 56f * density.coerceAtMost(h * 0.24f)
+        val infoPillTop = bottomPillTop - 10f * density - infoPillH
+        val infoPillRect = RectF(pad, infoPillTop, w - pad, infoPillTop + infoPillH)
+        canvas.drawRoundRect(infoPillRect, infoPillH * 0.42f, infoPillH * 0.42f, insetFillPaint)
+        canvas.drawRoundRect(infoPillRect, infoPillH * 0.42f, infoPillH * 0.42f, insetBorderPaint)
+
+        val heartCx = infoPillRect.right - 22f * density
+        val shareCx = heartCx - 30f * density
+        val iconCy = infoPillRect.centerY()
+        val hitR = 16f * density
+        heartRect.set(heartCx - hitR, iconCy - hitR, heartCx + hitR, iconCy + hitR)
+        shareRect.set(shareCx - hitR, iconCy - hitR, shareCx + hitR, iconCy + hitR)
+        val liked = isCurrentLiked()
+        drawHeartIcon(canvas, heartCx, iconCy, 7.5f * density, filled = liked, color = if (liked) Color.WHITE else secondaryColor(220))
+        drawShareIcon(canvas, shareCx, iconCy, 6.8f * density, secondaryColor(210))
+
+        val textMaxW = (shareCx - 20f * density - (infoPillRect.left + 16f * density)).coerceAtLeast(40f * density)
+        titlePaint.textSize = 15.5f * density
+        titlePaint.color = primaryColor()
+        titlePaint.textAlign = Paint.Align.LEFT
+        val tStr = TextUtils.ellipsize(trackTitle.ifBlank { "Playing" }.uppercase(Locale.getDefault()), titlePaint, textMaxW, TextUtils.TruncateAt.END).toString()
+        canvas.drawText(tStr, infoPillRect.left + 16f * density, infoPillRect.centerY() - 2f * density, titlePaint)
+        if (trackArtist.isNotBlank()) {
+            subtitlePaint.textSize = 12f * density
+            subtitlePaint.color = secondaryColor(190)
+            subtitlePaint.textAlign = Paint.Align.LEFT
+            val aStr = TextUtils.ellipsize(trackArtist, subtitlePaint, textMaxW, TextUtils.TruncateAt.END).toString()
+            canvas.drawText(aStr, infoPillRect.left + 16f * density, infoPillRect.centerY() + 14f * density, subtitlePaint)
+        }
+
+        // Upper hero row: circular album art on left + Prev / frosted Play-Pause / Next on right
+        val upperTop = headerY + 12f * density
+        val upperBottom = infoPillTop - 12f * density
+        val upperH = (upperBottom - upperTop).coerceAtLeast(40f * density)
+        val artDiam = min(upperH, w * 0.36f)
+        val artCx = pad + artDiam / 2f
+        val artCy = upperTop + upperH / 2f
+        drawCircularArt(canvas, albumArt, artCx, artCy, artDiam / 2f)
+
+        val ctrlAreaLeft = pad + artDiam + 12f * density
+        val ctrlAreaRight = w - pad
+        val ctrlCx = (ctrlAreaLeft + ctrlAreaRight) / 2f
+        val playR = (min(ctrlAreaRight - ctrlAreaLeft, upperH) * 0.23f).coerceIn(18f * density, 26f * density)
+        val skipR = playR * 0.72f
+        val skipGap = ((ctrlAreaRight - ctrlAreaLeft) * 0.28f).coerceAtLeast(playR + skipR + 4f * density)
+
+        playPauseRect.set(ctrlCx - playR, artCy - playR, ctrlCx + playR, artCy + playR)
+        prevRect.set(ctrlCx - skipGap - skipR, artCy - skipR, ctrlCx - skipGap + skipR, artCy + skipR)
+        nextRect.set(ctrlCx + skipGap - skipR, artCy - skipR, ctrlCx + skipGap + skipR, artCy + skipR)
+
+        btnFillPaint.color = Color.argb(62, 255, 255, 255)
+        btnBorderPaint.color = Color.argb(95, 255, 255, 255)
+        canvas.drawCircle(ctrlCx, artCy, playR, btnFillPaint)
+        canvas.drawCircle(ctrlCx, artCy, playR, btnBorderPaint)
+
+        drawSkipIcon(canvas, ctrlCx - skipGap, artCy, skipR * 0.56f, isNext = false, Color.WHITE)
+        drawSkipIcon(canvas, ctrlCx + skipGap, artCy, skipR * 0.56f, isNext = true, Color.WHITE)
+        if (isPlaying) {
+            drawPauseIcon(canvas, ctrlCx, artCy, playR * 0.42f, Color.WHITE)
+        } else {
+            drawPlayIcon(canvas, ctrlCx + 1.2f * density, artCy, playR * 0.44f, Color.WHITE)
+        }
+        openAppRect.set(0f, 0f, w, h)
+    }
+
+    /** Reference 2: Minimal horizontal glass bar with rounded-square thumb, Heart, wide progress bar, << >> timestamps, and ringed Play/Pause. */
+    private fun drawMinimalBarStyle(canvas: Canvas, w: Float, h: Float) {
+        val padH = 18f * density
+        val padV = 14f * density
+
+        // Top row: small rounded-square album art + title/artist + heart outline
+        val thumbSize = min(46f * density, h * 0.36f)
+        val thumbTop = padV
+        val thumbRect = RectF(padH, thumbTop, padH + thumbSize, thumbTop + thumbSize)
+        drawRoundedArt(canvas, albumArt, thumbRect, 11f * density)
+
+        val heartCx = w - padH - 12f * density
+        val heartCy = thumbRect.centerY()
+        heartRect.set(heartCx - 16f * density, heartCy - 16f * density, heartCx + 16f * density, heartCy + 16f * density)
+        val liked = isCurrentLiked()
+        drawHeartIcon(canvas, heartCx, heartCy, 8.5f * density, filled = liked, color = if (liked) LiquidGlassTokens.ACCENT else Color.WHITE)
+
+        val textLeft = thumbRect.right + 12f * density
+        val textMaxW = (heartCx - 22f * density - textLeft).coerceAtLeast(40f * density)
+        titlePaint.textSize = 16.5f * density
+        titlePaint.color = primaryColor()
+        titlePaint.textAlign = Paint.Align.LEFT
+        canvas.drawText(
+            TextUtils.ellipsize(trackTitle.ifBlank { "Playing" }, titlePaint, textMaxW, TextUtils.TruncateAt.END).toString(),
+            textLeft, thumbRect.centerY() - 2f * density, titlePaint
+        )
+        if (trackArtist.isNotBlank()) {
+            subtitlePaint.textSize = 12f * density
+            subtitlePaint.color = secondaryColor(195)
+            subtitlePaint.textAlign = Paint.Align.LEFT
+            canvas.drawText(
+                TextUtils.ellipsize(trackArtist, subtitlePaint, textMaxW, TextUtils.TruncateAt.END).toString(),
+                textLeft, thumbRect.centerY() + 14.5f * density, subtitlePaint
+            )
+        }
+
+        // Bottom row: << >> + "02:10 — 3:42" + ringed Play/Pause on right
+        val ctrlCy = h - padV - 18f * density
+        val playR = 17f * density
+        val playCx = w - padH - playR
+        playPauseRect.set(playCx - playR, ctrlCy - playR, playCx + playR, ctrlCy + playR)
+        btnFillPaint.color = Color.argb(32, 255, 255, 255)
+        btnBorderPaint.color = Color.argb(215, 255, 255, 255)
+        canvas.drawCircle(playCx, ctrlCy, playR, btnFillPaint)
+        canvas.drawCircle(playCx, ctrlCy, playR, btnBorderPaint)
+        if (isPlaying) {
+            drawPauseIcon(canvas, playCx, ctrlCy, playR * 0.42f, Color.WHITE)
+        } else {
+            drawPlayIcon(canvas, playCx + 1.1f * density, ctrlCy, playR * 0.44f, Color.WHITE)
+        }
+
+        val prevCx = padH + 12f * density
+        val nextCx = prevCx + 30f * density
+        val hitR = 16f * density
+        prevRect.set(prevCx - hitR, ctrlCy - hitR, prevCx + hitR, ctrlCy + hitR)
+        nextRect.set(nextCx - hitR, ctrlCy - hitR, nextCx + hitR, ctrlCy + hitR)
+        drawDoubleArrowIcon(canvas, prevCx, ctrlCy, 6.5f * density, isNext = false, Color.WHITE)
+        drawDoubleArrowIcon(canvas, nextCx, ctrlCy, 6.5f * density, isNext = true, Color.WHITE)
+
+        val pos = currentPositionMs()
+        timePaint.textSize = 11.5f * density
+        timePaint.color = primaryColor()
+        timePaint.textAlign = Paint.Align.LEFT
+        val durText = if (durationMs > 0L) " — ${formatDuration(durationMs)}" else ""
+        canvas.drawText(formatDuration(pos) + durText, nextCx + 24f * density, ctrlCy + 4f * density, timePaint)
+
+        // Sleek progress bar centered between top row and bottom row
+        val barY = (thumbRect.bottom + (ctrlCy - playR)) / 2f
+        val bh = 3f * density
+        val barW = w - padH * 2f
+        val frac = if (durationMs > 0L) (pos.toFloat() / durationMs.toFloat()).coerceIn(0f, 1f) else 0f
+        trackBgPaint.color = Color.argb(65, 255, 255, 255)
+        canvas.drawRoundRect(padH, barY - bh / 2f, padH + barW, barY + bh / 2f, bh / 2f, bh / 2f, trackBgPaint)
+        if (frac > 0f) {
+            trackFgPaint.color = Color.WHITE
+            canvas.drawRoundRect(padH, barY - bh / 2f, padH + barW * frac, barY + bh / 2f, bh / 2f, bh / 2f, trackFgPaint)
+        }
+        openAppRect.set(0f, 0f, w, h)
+    }
+
+    /** Reference 3: Large square rounded album art on left + Now Listening, uppercase title, artist/album, scrubber dot bar, and centered controls on right. */
+    private fun drawSplitCardStyle(canvas: Canvas, w: Float, h: Float) {
+        val pad = 14f * density
+        val artSide = min(h - pad * 2f, w * 0.42f)
+        val artTop = (h - artSide) / 2f
+        val artRect = RectF(pad, artTop, pad + artSide, artTop + artSide)
+        drawRoundedArt(canvas, albumArt, artRect, 14f * density)
+
+        val rightLeft = artRect.right + 14f * density
+        val rightW = (w - pad - rightLeft).coerceAtLeast(60f * density)
+        val rightCx = rightLeft + rightW / 2f
+
+        // Top: waveform icon + "Now Listening"
+        val topY = artTop + 14f * density
+        drawWaveformIcon(canvas, rightLeft + 6f * density, topY - 4f * density, 5.5f * density, secondaryColor(200))
+        timePaint.textSize = 10.5f * density
+        timePaint.color = secondaryColor(210)
+        timePaint.textAlign = Paint.Align.LEFT
+        canvas.drawText("Now Listening", rightLeft + 17f * density, topY, timePaint)
+
+        // Title / Artist / Album
+        val titleY = topY + 24f * density
+        titlePaint.textSize = 15.5f * density
+        titlePaint.color = primaryColor()
+        titlePaint.textAlign = Paint.Align.LEFT
+        canvas.drawText(
+            TextUtils.ellipsize(trackTitle.ifBlank { "Playing" }.uppercase(Locale.getDefault()), titlePaint, rightW, TextUtils.TruncateAt.END).toString(),
+            rightLeft, titleY, titlePaint
+        )
+        if (trackArtist.isNotBlank()) {
+            subtitlePaint.textSize = 11.5f * density
+            subtitlePaint.color = secondaryColor(210)
+            subtitlePaint.textAlign = Paint.Align.LEFT
+            canvas.drawText(
+                TextUtils.ellipsize(trackArtist, subtitlePaint, rightW, TextUtils.TruncateAt.END).toString(),
+                rightLeft, titleY + 15.5f * density, subtitlePaint
+            )
+        }
+        if (trackAlbum.isNotBlank() && h / density >= 145f) {
+            subtitlePaint.textSize = 9.5f * density
+            subtitlePaint.color = secondaryColor(150)
+            subtitlePaint.textAlign = Paint.Align.LEFT
+            canvas.drawText(
+                TextUtils.ellipsize(trackAlbum.uppercase(Locale.getDefault()), subtitlePaint, rightW, TextUtils.TruncateAt.END).toString(),
+                rightLeft, titleY + 28.5f * density, subtitlePaint
+            )
+        }
+
+        // Bottom controls (Prev / bright circular Play-Pause / Next)
+        val playR = 16.5f * density
+        val skipR = 14f * density
+        val ctrlCy = artRect.bottom - playR - 2f * density
+        val skipGap = (rightW * 0.28f).coerceAtLeast(playR + skipR + 4f * density)
+        playPauseRect.set(rightCx - playR, ctrlCy - playR, rightCx + playR, ctrlCy + playR)
+        prevRect.set(rightCx - skipGap - skipR, ctrlCy - skipR, rightCx - skipGap + skipR, ctrlCy + skipR)
+        nextRect.set(rightCx + skipGap - skipR, ctrlCy - skipR, rightCx + skipGap + skipR, ctrlCy + skipR)
+
+        btnFillPaint.color = Color.argb(230, 188, 214, 250)
+        canvas.drawCircle(rightCx, ctrlCy, playR, btnFillPaint)
+        drawSkipIcon(canvas, rightCx - skipGap, ctrlCy, skipR * 0.56f, isNext = false, Color.WHITE)
+        drawSkipIcon(canvas, rightCx + skipGap, ctrlCy, skipR * 0.56f, isNext = true, Color.WHITE)
+        if (isPlaying) {
+            drawPauseIcon(canvas, rightCx, ctrlCy, playR * 0.42f, Color.rgb(18, 26, 48))
+        } else {
+            drawPlayIcon(canvas, rightCx + 1.1f * density, ctrlCy, playR * 0.44f, Color.rgb(18, 26, 48))
+        }
+
+        // Progress bar with round scrubber thumb dot + timestamps below
+        val barY = ctrlCy - playR - 22f * density
+        val bh = 2.6f * density
+        val pos = currentPositionMs()
+        val frac = if (durationMs > 0L) (pos.toFloat() / durationMs.toFloat()).coerceIn(0f, 1f) else 0f
+        trackBgPaint.color = Color.argb(65, 255, 255, 255)
+        canvas.drawRoundRect(rightLeft, barY - bh / 2f, rightLeft + rightW, barY + bh / 2f, bh / 2f, bh / 2f, trackBgPaint)
+        if (frac > 0f) {
+            trackFgPaint.color = Color.WHITE
+            val thumbX = rightLeft + rightW * frac
+            canvas.drawRoundRect(rightLeft, barY - bh / 2f, thumbX, barY + bh / 2f, bh / 2f, bh / 2f, trackFgPaint)
+            canvas.drawCircle(thumbX, barY, 3.6f * density, trackFgPaint)
+        }
+        if (durationMs > 0L) {
+            timePaint.textSize = 9.5f * density
+            timePaint.color = secondaryColor(175)
+            timePaint.textAlign = Paint.Align.LEFT
+            canvas.drawText(formatDuration(pos), rightLeft, barY + 12f * density, timePaint)
+            timePaint.textAlign = Paint.Align.RIGHT
+            canvas.drawText(formatDuration(durationMs), rightLeft + rightW, barY + 12f * density, timePaint)
+        }
+        openAppRect.set(0f, 0f, w, h)
+    }
+
+    private fun drawCircularArt(canvas: Canvas, bmp: Bitmap?, cx: Float, cy: Float, r: Float) {
+        if (bmp == null) {
+            btnFillPaint.color = Color.argb(42, 255, 255, 255)
+            canvas.drawCircle(cx, cy, r, btnFillPaint)
+            drawMusicNoteIcon(canvas, cx, cy, r * 0.42f, secondaryColor(180))
+        } else {
+            artClipPath.reset()
+            artClipPath.addCircle(cx, cy, r, Path.Direction.CW)
+            val save = canvas.save()
+            canvas.clipPath(artClipPath)
+            drawCenterCroppedBitmap(canvas, bmp, cx - r, cy - r, cx + r, cy + r)
+            canvas.restoreToCount(save)
+        }
+        btnBorderPaint.color = Color.argb(90, 255, 255, 255)
+        canvas.drawCircle(cx, cy, r, btnBorderPaint)
+    }
+
+    private fun drawRoundedArt(canvas: Canvas, bmp: Bitmap?, rect: RectF, radius: Float) {
+        if (bmp == null) {
+            btnFillPaint.color = Color.argb(42, 255, 255, 255)
+            canvas.drawRoundRect(rect, radius, radius, btnFillPaint)
+            drawMusicNoteIcon(canvas, rect.centerX(), rect.centerY(), min(rect.width(), rect.height()) * 0.25f, secondaryColor(175))
+        } else {
+            artClipPath.reset()
+            artClipPath.addRoundRect(rect, radius, radius, Path.Direction.CW)
+            val save = canvas.save()
+            canvas.clipPath(artClipPath)
+            drawCenterCroppedBitmap(canvas, bmp, rect.left, rect.top, rect.right, rect.bottom)
+            canvas.restoreToCount(save)
+        }
+        btnBorderPaint.color = Color.argb(85, 255, 255, 255)
+        canvas.drawRoundRect(rect, radius, radius, btnBorderPaint)
+    }
+
+    private fun drawCenterCroppedBitmap(canvas: Canvas, bmp: Bitmap, left: Float, top: Float, right: Float, bottom: Float) {
+        val targetW = (right - left).coerceAtLeast(1f)
+        val targetH = (bottom - top).coerceAtLeast(1f)
+        val bmpRatio = bmp.width.toFloat() / bmp.height.toFloat().coerceAtLeast(1f)
+        val dstRatio = targetW / targetH
+        if (bmpRatio > dstRatio) {
+            val cropW = (bmp.height * dstRatio).toInt()
+            val xOff = (bmp.width - cropW) / 2
+            srcRect.set(xOff, 0, xOff + cropW, bmp.height)
+        } else {
+            val cropH = (bmp.width / dstRatio).toInt()
+            val yOff = (bmp.height - cropH) / 2
+            srcRect.set(0, yOff, bmp.width, yOff + cropH)
+        }
+        dstRect.set(left, top, right, bottom)
+        artPaint.alpha = 255
+        canvas.drawBitmap(bmp, srcRect, dstRect, artPaint)
+    }
+
+    private fun drawHeartIcon(canvas: Canvas, cx: Float, cy: Float, r: Float, filled: Boolean, color: Int) {
+        iconPath.reset()
+        iconPath.moveTo(cx, cy + r * 0.85f)
+        iconPath.cubicTo(cx - r * 1.35f, cy + r * 0.1f, cx - r * 1.15f, cy - r * 1.05f, cx, cy - r * 0.35f)
+        iconPath.cubicTo(cx + r * 1.15f, cy - r * 1.05f, cx + r * 1.35f, cy + r * 0.1f, cx, cy + r * 0.85f)
+        iconPath.close()
+        iconPaint.color = color
+        iconPaint.style = if (filled) Paint.Style.FILL else Paint.Style.STROKE
+        iconPaint.strokeWidth = 1.6f * density
+        canvas.drawPath(iconPath, iconPaint)
+    }
+
+    private fun drawShareIcon(canvas: Canvas, cx: Float, cy: Float, r: Float, color: Int) {
+        iconPaint.style = Paint.Style.STROKE
+        iconPaint.strokeWidth = 1.5f * density
+        iconPaint.color = color
+        // Box
+        canvas.drawLine(cx - r * 0.75f, cy + r * 0.1f, cx - r * 0.75f, cy + r * 0.85f, iconPaint)
+        canvas.drawLine(cx - r * 0.75f, cy + r * 0.85f, cx + r * 0.75f, cy + r * 0.85f, iconPaint)
+        canvas.drawLine(cx + r * 0.75f, cy + r * 0.85f, cx + r * 0.75f, cy + r * 0.1f, iconPaint)
+        // Arrow up
+        canvas.drawLine(cx, cy + r * 0.35f, cx, cy - r * 0.85f, iconPaint)
+        canvas.drawLine(cx - r * 0.4f, cy - r * 0.45f, cx, cy - r * 0.85f, iconPaint)
+        canvas.drawLine(cx + r * 0.4f, cy - r * 0.45f, cx, cy - r * 0.85f, iconPaint)
+    }
+
+    private fun drawDoubleArrowIcon(canvas: Canvas, cx: Float, cy: Float, r: Float, isNext: Boolean, color: Int) {
+        iconPaint.style = Paint.Style.FILL
+        iconPaint.color = color
+        val shift = r * 0.58f
+        for (i in 0..1) {
+            val ox = if (isNext) cx + (i - 0.5f) * shift * 1.45f else cx - (i - 0.5f) * shift * 1.45f
+            iconPath.reset()
+            if (isNext) {
+                iconPath.moveTo(ox - r * 0.5f, cy - r * 0.65f)
+                iconPath.lineTo(ox + r * 0.55f, cy)
+                iconPath.lineTo(ox - r * 0.5f, cy + r * 0.65f)
+            } else {
+                iconPath.moveTo(ox + r * 0.5f, cy - r * 0.65f)
+                iconPath.lineTo(ox - r * 0.55f, cy)
+                iconPath.lineTo(ox + r * 0.5f, cy + r * 0.65f)
+            }
+            iconPath.close()
+            canvas.drawPath(iconPath, iconPaint)
+        }
+    }
+
+    private fun drawWaveformIcon(canvas: Canvas, cx: Float, cy: Float, r: Float, color: Int) {
+        iconPaint.style = Paint.Style.STROKE
+        iconPaint.strokeWidth = 1.5f * density
+        iconPaint.color = color
+        val heights = floatArrayOf(0.4f, 0.9f, 1.0f, 0.65f, 0.35f)
+        val spacing = r * 0.55f
+        for (i in heights.indices) {
+            val x = cx + (i - 2) * spacing
+            val hh = r * heights[i]
+            canvas.drawLine(x, cy - hh, x, cy + hh, iconPaint)
+        }
+    }
+
+    private fun isCurrentLiked(): Boolean =
+        trackTitle.isNotBlank() && likedTracks.contains("$trackTitle|$trackArtist")
 
     private fun drawPermissionPrompt(canvas: Canvas, w: Float, h: Float) {
         val cx = w / 2f
@@ -778,6 +1310,24 @@ class GlassMusicWidgetView(
         }
         val controls = activeController?.transportControls
         when {
+            heartRect.contains(x, y) -> {
+                val key = "$trackTitle|$trackArtist"
+                if (likedTracks.contains(key)) likedTracks.remove(key) else likedTracks.add(key)
+                invalidate()
+            }
+            shareRect.contains(x, y) -> {
+                if (trackTitle.isNotBlank()) {
+                    try {
+                        val shareIntent = Intent(Intent.ACTION_SEND).apply {
+                            type = "text/plain"
+                            putExtra(Intent.EXTRA_TEXT, listOf(trackTitle, trackArtist).filter { it.isNotBlank() }.joinToString(" — "))
+                            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                        }
+                        context.startActivity(Intent.createChooser(shareIntent, null).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+                    } catch (_: Exception) {
+                    }
+                }
+            }
             playPauseRect.contains(x, y) -> {
                 if (isPlaying) controls?.pause() else controls?.play()
             }

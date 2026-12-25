@@ -854,9 +854,13 @@ class HomeFragment : BaseFragment(), View.OnClickListener, View.OnLongClickListe
                         context = requireContext(),
                         widgetId = item.appWidgetId,
                     )
-                    Constants.WIDGET_TYPE_GLASS_MUSIC -> GlassMusicWidgetView(
+                    Constants.WIDGET_TYPE_GLASS_MUSIC,
+                    Constants.WIDGET_TYPE_GLASS_MUSIC_ORB,
+                    Constants.WIDGET_TYPE_GLASS_MUSIC_BAR,
+                    Constants.WIDGET_TYPE_GLASS_MUSIC_SPLIT -> GlassMusicWidgetView(
                         context = requireContext(),
                         widgetId = item.appWidgetId,
+                        widgetType = item.builtInType.orEmpty(),
                     )
                     else -> GlassCalendarWidgetView(
                         context = requireContext(),

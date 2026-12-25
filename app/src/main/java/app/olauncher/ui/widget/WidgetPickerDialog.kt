@@ -129,6 +129,33 @@ object WidgetPickerDialog {
                     info = null,
                     builtInType = Constants.WIDGET_TYPE_GLASS_MUSIC,
                 ),
+                Row.Entry(
+                    appName = section,
+                    label = context.getString(R.string.glass_music_orb),
+                    colSpan = cols.coerceAtMost(4),
+                    rowSpan = rows.coerceAtMost(4),
+                    preview = createGlassPreviewDrawable(context, isMonth = false, isMusic = true),
+                    info = null,
+                    builtInType = Constants.WIDGET_TYPE_GLASS_MUSIC_ORB,
+                ),
+                Row.Entry(
+                    appName = section,
+                    label = context.getString(R.string.glass_music_bar),
+                    colSpan = cols.coerceAtMost(4),
+                    rowSpan = rows.coerceAtMost(2),
+                    preview = createGlassPreviewDrawable(context, isMonth = false, isMusic = true),
+                    info = null,
+                    builtInType = Constants.WIDGET_TYPE_GLASS_MUSIC_BAR,
+                ),
+                Row.Entry(
+                    appName = section,
+                    label = context.getString(R.string.glass_music_split),
+                    colSpan = cols.coerceAtMost(6),
+                    rowSpan = rows.coerceAtMost(3),
+                    preview = createGlassPreviewDrawable(context, isMonth = false, isMusic = true),
+                    info = null,
+                    builtInType = Constants.WIDGET_TYPE_GLASS_MUSIC_SPLIT,
+                ),
             )
         }
 

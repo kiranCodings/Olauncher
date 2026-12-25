@@ -51,6 +51,9 @@
     <string name="timer_slide_hint">Slide to set</string>
     <string name="timer_minutes_unit">min</string>
     <string name="glass_music">Music player</string>
+    <string name="glass_music_orb">Music · Orb card</string>
+    <string name="glass_music_bar">Music · Minimal bar</string>
+    <string name="glass_music_split">Music · Split card</string>
     <string name="media_access_needed">Allow media access to control music</string>
     <string name="allow_media_access">Allow access</string>
     <string name="nothing_playing">Nothing playing</string>
